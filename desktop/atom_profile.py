@@ -1,4 +1,6 @@
 """Atom's profile is data. Never interpolate unvalidated user strings into Sway."""
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -48,9 +50,13 @@ def profile_path():
     return Path(root) / "atom-desktop" / "profile.json"
 
 
+def read_profile(path):
+    return validate(json.loads(path.read_text(encoding="utf-8")))
+
+
 def load():
     try:
-        return validate(json.loads(profile_path().read_text(encoding="utf-8")))
+        return read_profile(profile_path())
     except FileNotFoundError:
         return defaults()
 
@@ -113,38 +119,123 @@ def runtime():
     return Path(value) if value else None
 
 
+def encode(cfg):
+    return json.dumps(validate(cfg), indent=2, ensure_ascii=False) + "\n"
+
+
+def backup_path():
+    return profile_path().with_name("previous.json")
+
+
+@contextmanager
+def locked():
+    # The directory inode survives os.replace(profile.json); the file inode doesn't.
+    parent = profile_path().parent
+    parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def merge(base, local, latest):
+    """Three-way merge, treating each individual shortcut as a field."""
+    def take(old, ours, theirs):
+        if ours == old:
+            return theirs
+        if theirs not in (old, ours):
+            raise ValueError("Этот параметр изменён в двух окнах")
+        return ours
+
+    result = {k: take(base[k], local[k], latest[k]) for k in base if k != "keys"}
+    result["keys"] = {
+        k: take(base["keys"][k], local["keys"][k], latest["keys"][k]) for k in ACTIONS
+    }
+    return validate(result)
+
+
 def prepare(cfg, directory):
     write(directory / "sway.conf", config(cfg, directory))
     write(directory / "mode", MODES[cfg["mode"]])
+    write(directory / "active.json", encode(cfg))
 
 
-def save(cfg, expected=None):
-    validate(cfg)
-    previous = load()
-    if expected is not None and previous != expected:
-        raise ValueError("Профиль изменён в другом окне. Открой настройки заново.")
+def store(cfg, previous):
+    if cfg != previous:
+        write(backup_path(), encode(previous))
+    write(profile_path(), encode(cfg))
+
+
+def _save(cfg, previous):
+    """Caller holds locked(). Roll back to the *live* state, not the disk draft."""
     directory = runtime()
-    data = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
     if directory is None:
-        write(profile_path(), data)
+        store(cfg, previous)
         return
-    change_mode = previous["mode"] != cfg["mode"]
     with sway_ipc.session(directory) as wm:
+        active = read_profile(directory / "active.json")
+        if active == cfg:
+            if previous != cfg:
+                store(cfg, previous)
+            return
+        change_mode = active["mode"] != cfg["mode"]
         try:
-            prepare(cfg, directory)
+            # Only publish the new mode to the bar after Sway accepts it.
+            write(directory / "sway.conf", config(cfg, directory))
             wm.apply(cfg, change_mode)
-            write(profile_path(), data)
+            write(directory / "active.json", encode(cfg))
+            write(directory / "mode", MODES[cfg["mode"]])
+            if previous != cfg:
+                store(cfg, previous)
         except (ValueError, OSError) as exc:
             try:
-                prepare(previous, directory)
-                wm.apply(previous, change_mode)
+                prepare(active, directory)
+                wm.apply(active, change_mode)
             except (ValueError, OSError) as rollback:
                 raise OSError(f"{exc}. Откат не завершён: {rollback}") from exc
             raise
 
 
+def save(cfg, expected=None):
+    validate(cfg)
+    with locked():
+        previous = load()
+        if expected is not None and previous != expected:
+            raise ValueError("Профиль изменён в другом окне. Проверь новые значения.")
+        _save(cfg, previous)
+
+
 def cycle():
-    if not runtime():
+    directory = runtime()
+    if not directory:
         raise ValueError("Нет сеанса Atom")
-    original = load()
-    save(dict(original, mode=(original["mode"]+1) % len(MODES)), original)
+    with locked():
+        current = read_profile(directory / "active.json")
+        previous = load()
+        updated = dict(previous, mode=(current["mode"] + 1) % len(MODES))
+        _save(updated, previous)
+
+
+def restore():
+    """Offline recovery only. Keep damaged bytes for manual inspection."""
+    if runtime():
+        raise ValueError("Выйди из Atom и запусти восстановление в основном терминале.")
+    with locked():
+        try:
+            previous = read_profile(backup_path())
+        except FileNotFoundError as err:
+            raise ValueError("Нет сохранённой копии профиля.") from err
+        try:
+            current = load()
+        except ValueError:
+            with tempfile.NamedTemporaryFile(dir=profile_path().parent, prefix="damaged-",
+                                             suffix=".json", delete=False) as copy:
+                copy.write(profile_path().read_bytes())
+                copy.flush()
+                os.fsync(copy.fileno())
+            write(profile_path(), encode(previous))
+            return copy.name
+        store(previous, current)
+        return None

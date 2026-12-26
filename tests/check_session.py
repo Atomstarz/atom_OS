@@ -52,6 +52,7 @@ def wait_windows(ids, floating=None):
 
 
 find_socket()
+subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
 with sway_ipc.session(runtime) as wm:
     wm.command("exec atom-ui files")

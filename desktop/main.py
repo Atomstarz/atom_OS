@@ -5,7 +5,7 @@ from pathlib import Path
 import platform
 import sys
 
-from PyQt5.QtCore import Qt, QDir, QSize, QFileSystemWatcher, QTimer
+from PyQt5.QtCore import Qt, QDir, QSize, QFileSystemWatcher, QTimer, QThread
 from PyQt5.QtGui import QIcon, QPixmap, QPainter
 from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileSystemModel,
@@ -76,11 +76,28 @@ def style(cfg):
     QApplication.instance().setStyleSheet(STYLE.replace("ACCENT", cfg["accent"]))
 
 
+class ApplyJob(QThread):
+    """Bounded IPC waits cannot block the window's event loop."""
+    def __init__(self, draft, base, parent):
+        super().__init__(parent)
+        self.draft = copy.deepcopy(draft)
+        self.base = copy.deepcopy(base)
+        self.error = None
+
+    def run(self):
+        try:
+            prefs.save(self.draft, self.base)
+        except Exception as err:
+            self.error = str(err)
+
+
 class Center(QWidget):
     def __init__(self, cfg):
         super().__init__()
         self.cfg = copy.deepcopy(cfg)
         self.committed = copy.deepcopy(cfg)
+        self.job = None
+        self.incoming = None
         self.setObjectName("root")
         self.setWindowTitle("atom   /   Настройки")
         self.setMinimumSize(540, 380)
@@ -132,7 +149,7 @@ class Center(QWidget):
             scroll.setWidget(content)
             self.stack.addWidget(scroll)
         self.message = text("", "dim", True)
-        self.undo = button("Отменить", lambda: self.reset(self.committed))
+        self.undo = button("Отменить", self.discard)
         self.commit = button("Применить" if prefs.runtime() else "Сохранить", self.save, "primary")
         self.factory = button("Сбросить", lambda: self.reset(prefs.defaults()))
         self.factory.setToolTip("Вернуть начальные настройки всех разделов")
@@ -150,26 +167,34 @@ class Center(QWidget):
         self.sync_timer.timeout.connect(self.sync)
         self.watcher.directoryChanged.connect(lambda: self.sync_timer.start())
 
+    def discard(self):
+        if self.incoming is not None:
+            self.committed = self.incoming
+            self.incoming = None
+        self.reset(self.committed)
+
     def sync(self):
+        if self.job is not None:
+            return
         try:
             latest = prefs.load()
         except (ValueError, OSError):
             self.message.setText("Ошибка чтения профиля")
             return
         if latest == self.committed:
+            if self.incoming is not None:
+                self.incoming = None
+                self.update_state()
             return
-        dirty = self.cfg != self.committed
-        # Merge a mode switch with unrelated edits, but never silently overwrite
-        # edits in both instances. Saving the draft remains an explicit choice.
-        merged = copy.deepcopy(latest)
-        for key in self.cfg:
-            if self.cfg[key] != self.committed[key]:
-                merged[key] = self.cfg[key]
+        try:
+            merged = prefs.merge(self.committed, self.cfg, latest)
+        except ValueError:
+            self.incoming = latest
+            self.update_state()
+            return
+        self.incoming = None
         self.committed = latest
         self.reset(merged)
-        if dirty:
-            self.message.setText("Профиль обновлён. Проверь правки.")
-
 
     def resizeEvent(self, event):
         compact = self.width() < 810
@@ -330,21 +355,64 @@ class Center(QWidget):
             border = "3px solid white" if self.cfg["accent"] == col else "2px solid #192327"
             b.setStyleSheet(f"background:{col}; border:{border};border-radius:16px; padding:0px;")
         dirty = self.cfg != self.committed
+        if self.incoming is not None:
+            self.message.setText("Конфликт правок. «Отменить» загрузит сохранённый профиль.")
+            self.commit.setEnabled(False)
+            self.undo.setEnabled(True)
+            return
+        pending = False
+        if prefs.runtime():
+            try:
+                pending = prefs.read_profile(prefs.runtime() / "active.json") != self.committed
+            except (ValueError, OSError):
+                self.message.setText("Сеанс недоступен")
+                self.commit.setEnabled(False)
+                return
         self.undo.setEnabled(dirty)
-        self.commit.setEnabled(dirty)
-        self.message.setText("Есть изменения" if dirty else ("Сеанс Atom" if prefs.runtime() else "Локальный профиль"))
+        self.commit.setEnabled(dirty or pending)
+        if pending:
+            self.message.setText("В сеансе другие настройки")
+        else:
+            self.message.setText("Есть изменения" if dirty else ("Сеанс Atom" if prefs.runtime() else "Локальный профиль"))
 
     def save(self):
+        if self.job or self.incoming is not None:
+            return
+        if prefs.runtime():
+            self.job = ApplyJob(self.cfg, self.committed, self)
+            self.job.finished.connect(self.finish_apply)
+            self.setEnabled(False)
+            self.message.setText("Применение…")
+            self.job.start()
+            return
         try:
             prefs.save(self.cfg, self.committed)
         except (ValueError, OSError) as err:
-            QMessageBox.warning(self, "Не удалось применить", str(err))
+            self.sync()
+            QMessageBox.warning(self, "Не удалось сохранить", str(err))
             return
         self.committed = copy.deepcopy(self.cfg)
         self.update_state()
-        self.message.setText("Применено" if prefs.runtime() else "Сохранено для Atom")
+        self.message.setText("Сохранено для Atom")
+
+    def finish_apply(self):
+        job = self.job
+        self.job = None
+        job.deleteLater()
+        self.setEnabled(True)
+        if job.error is not None:
+            self.sync()
+            QMessageBox.warning(self, "Не удалось применить", job.error)
+            return
+        self.committed = job.draft
+        self.update_state()
+        self.message.setText("Применено")
+        self.sync()
 
     def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
         if self.cfg != self.committed:
             answer = QMessageBox.question(self, "Atom", "Закрыть без сохранения изменений?",
                                           QMessageBox.Yes | QMessageBox.No, QMessageBox.No)

@@ -37,7 +37,63 @@ class Profile(Sandbox):
         p.save(self.cfg)
         self.assertEqual(p.load(), self.cfg)
         self.assertEqual(p.profile_path().stat().st_mode & 0o777, 0o600)
-        self.assertEqual(len(list(p.profile_path().parent.iterdir())), 1)
+        self.assertEqual(set(p.profile_path().parent.iterdir()), {p.profile_path(), p.backup_path()})
+
+    def test_restore_keeps_both_good_versions(self):
+        second = dict(self.cfg, gap=19)
+        p.save(second)
+        self.assertIsNone(p.restore())
+        self.assertEqual(p.load(), self.cfg)
+        self.assertIsNone(p.restore())
+        self.assertEqual(p.load(), second)
+
+    def test_restore_damaged_bytes(self):
+        p.save(dict(self.cfg, mode=2))
+        bad = b"{\xff"
+        p.profile_path().write_bytes(bad)
+        preserved = p.restore()
+        self.assertEqual(Path(preserved).read_bytes(), bad)
+        self.assertEqual(p.load(), self.cfg)
+
+    def test_invalid_backup_does_not_change_profile(self):
+        p.save(self.cfg)
+        p.write(p.backup_path(), "{")
+        with self.assertRaises(ValueError):
+            p.restore()
+        self.assertEqual(p.load(), self.cfg)
+
+    def test_pending_disk_edit_uses_live_rollback(self):
+        pending = dict(self.cfg, mode=1)
+        p.save(pending)
+        p.prepare(self.cfg, self.root)
+        os.environ["ATOM_RUNTIME"] = str(self.root)
+        wm = Mock()
+        wm.apply.side_effect = [OSError(), None]
+        with patch("sway_ipc.session", return_value=nullcontext(wm)), self.assertRaises(OSError):
+            p.save(pending)
+        self.assertEqual(wm.apply.call_args.args, (self.cfg, True))
+        self.assertEqual(p.read_profile(self.root / "active.json"), self.cfg)
+        self.assertEqual(p.load(), pending)
+
+    def test_two_writers_only_one_can_save_stale_base(self):
+        # Both enter through a real process boundary with the same initial draft.
+        code = ("import atom_profile as p,sys; old=p.defaults(); "
+                "p.save(dict(old, gap=int(sys.argv[1])), old)")
+        jobs = [subprocess.Popen([sys.executable, "-c", code, value],
+                                 cwd=Path(p.__file__).parent, stderr=subprocess.PIPE)
+                for value in ("18", "22")]
+        errors = [job.communicate(timeout=10)[1] for job in jobs]
+        self.assertEqual(sorted(job.returncode for job in jobs), [0, 1])
+        self.assertIn("Профиль изменён", b"".join(errors).decode())
+        self.assertIn(p.load()["gap"], (18, 22))
+
+    def test_doctor_is_read_only(self):
+        root = Path(__file__).resolve().parents[1]
+        r = subprocess.run([str(root/"atom"), "doctor"], capture_output=True, text=True,
+                           env=dict(os.environ, WAYLAND_DISPLAY=""))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Сокет Wayland", r.stdout)
+        self.assertFalse(p.profile_path().parent.exists())
 
     def test_bad_field_or_value(self):
         for key, value in (("mode", True), ("mode", -1), ("scene", 3), ("gap", 33),
@@ -127,6 +183,47 @@ class Desktop(Sandbox):
         win.hide()
         win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_merge_independent_shortcuts(self):
+        self.win.key("terminal", "A")
+        p.save(dict(self.cfg, keys=dict(self.cfg["keys"], files="B")))
+        self.win.sync()
+        self.assertEqual(self.win.cfg["keys"]["terminal"], "A")
+        self.assertEqual(self.win.cfg["keys"]["files"], "B")
+        self.win.commit.click()
+        self.assertEqual(self.win.cfg, p.load())
+
+    def test_shortcut_collision_requires_discard(self):
+        self.win.key("terminal", "A")
+        p.save(dict(self.cfg, keys=dict(self.cfg["keys"], files="A")))
+        self.win.sync()
+        self.assertFalse(self.win.commit.isEnabled())
+        self.assertIn("Конфликт", self.win.message.text())
+        self.win.undo.click()
+        self.assertEqual(self.win.cfg, p.load())
+
+    def test_conflicting_mode(self):
+        self.win.modes.button(2).click()
+        p.save(dict(self.cfg, mode=1))
+        self.win.sync()
+        self.assertEqual(self.win.cfg["mode"], 2)
+        self.assertFalse(self.win.commit.isEnabled())
+        self.win.undo.click()
+        self.assertEqual(self.win.cfg["mode"], 1)
+
+    def test_apply_in_worker(self):
+        p.prepare(self.cfg, self.root)
+        os.environ["ATOM_RUNTIME"] = str(self.root)
+        wm = Mock()
+        with patch("sway_ipc.session", return_value=nullcontext(wm)):
+            self.win.modes.button(2).click()
+            self.win.commit.click()
+            self.assertFalse(self.win.isEnabled())
+            self.assertTrue(self.win.job.wait(3000))
+            app.processEvents()
+            self.assertTrue(self.win.isEnabled())
+            self.assertEqual(self.win.committed["mode"], 2)
+            wm.apply.assert_called_once_with(self.win.cfg, True)
 
     def test_pages(self):
         for size in [(924, 636), (600, 460)]:

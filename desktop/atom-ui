@@ -9,5 +9,8 @@ if sys.argv[1:] == ["cycle"]:
     except (OSError, ValueError) as err:
         sys.exit(f"Atom: {err}")
 else:
-    from main import main
+    try:
+        from main import main
+    except ImportError as err:
+        sys.exit(f"Atom: {err}. Проверь зависимости через ./atom doctor.")
     sys.exit(main(sys.argv[1:]))
