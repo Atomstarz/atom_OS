@@ -1,0 +1,24 @@
+name: Atom on Debian 13
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install system packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cargo rustc gcc libc6-dev python3-pyqt5 python3-pyqt5.qtsvg qtwayland5 sway swaybg foot dbus-daemon fonts-dejavu-core fonts-noto-core
+          useradd --create-home tester
+          cp -a . /home/tester/atom
+          chown -R tester:tester /home/tester/atom
+      - name: Test UI and Rust
+        run: runuser -u tester -- sh -c 'cd /home/tester/atom && ./atom test && cargo build --locked --offline --release'
+      - name: Test nested Wayland session
+        run: runuser -u tester -- sh -c 'cd /home/tester/atom && dbus-run-session -- tests/smoke.sh'

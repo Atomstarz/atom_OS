@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+export ATOM_ROOT="$root"
+if ! /usr/bin/python3 -c 'from PyQt5 import QtWidgets, QtSvg' 2>/dev/null; then
+    echo 'Установите пакеты python3-pyqt5 и python3-pyqt5.qtsvg. См. README.md.' >&2
+    exit 1
+fi
+case "${1:-settings}" in
+  settings|files) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
+  session)
+    for util in cargo rustc sway swaymsg swaybar swaybg foot dbus-run-session; do
+      command -v "$util" >/dev/null || { echo "Не найден $util. См. README.md, раздел «Сеанс»." >&2; exit 1; }
+    done
+    cd "$root"
+    cargo build --offline --locked --release --target-dir "$root/target"
+    exec "$root/target/release/atom-session" start ;;
+  test)
+    cd "$root"
+    QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests -v
+    cargo test --offline --locked ;;
+  *) echo "Использование: ./atom [settings|files|session|test]" >&2; exit 2 ;;
+esac
