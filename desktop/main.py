@@ -130,7 +130,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.2.0", "caption")
+        self.version = text("  ATOM   /   0.3.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -287,24 +287,23 @@ class Center(QWidget):
             content.addLayout(line(text(title, "", True), None, combo))
         box.addWidget(frame)
         box.addWidget(text("Alt + 1…4   ·   Рабочие пространства       Alt + Enter   ·   Терминал", "dim", True))
-        box.addWidget(text("Alt + Shift + Esc   ·   Завершить вложенный сеанс", "hint", True))
+        box.addWidget(text("Alt + Space   ·   Приложения       Alt + Tab   ·   Окна       Alt + Shift + Esc   ·   Выход", "hint", True))
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.2.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.3.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
-                             ("Запуск", "Сеанс Atom" if prefs.runtime() else "Обычное приложение")):
+                             ("Запуск", {"login": "Рабочий стол Atom", "nested": "Вложенный сеанс"}.get(os.getenv("ATOM_KIND"), "Обычное приложение"))):
             content.addLayout(line(text(title), None, text(value, "value", True)))
         box.addWidget(frame)
         box.addWidget(text("Профиль пользователя", "label"))
         path = text(str(prefs.profile_path()), "value", True)
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(path)
-        box.addWidget(text("Текущая версия использует Sway в отдельном окне. "
-                           "Настройки не меняют раскладку рабочего стола KDE. "
-                           "Чтобы попробовать управление настоящими окнами, запусти ./atom session в каталоге проекта.", "dim", True))
+        box.addWidget(text("Alt + Space открывает меню приложений внутри Atom. "
+                           "Переключай окна через Alt + Tab. Настройки Atom не меняют раскладку KDE.", "dim", True))
         box.addWidget(text("Alt + перетаскивание левой кнопкой мыши перемещает плавающие окна. "
                            "Правая кнопка меняет их размер.", "dim", True))
 
@@ -470,7 +469,7 @@ class Files(QWidget):
 
 def main(argv):
     action = argv[0] if argv else "settings"
-    if action not in ("settings", "files"):
+    if action not in ("settings", "files", "launcher", "windows", "logout", "monitor"):
         return 2
     try:
         cfg = prefs.load()
@@ -480,7 +479,14 @@ def main(argv):
         app.setApplicationName("atom-" + action)
         app.setWindowIcon(QIcon(str(HERE / "atom.svg")))
         style(cfg)
-        window = Files() if action == "files" else Center(cfg)
+        if action in ("launcher", "windows", "logout"):
+            from launcher import Launcher, ExitDialog
+            window = ExitDialog() if action == "logout" else Launcher(action == "windows")
+        elif action == "monitor":
+            from monitor import Monitor
+            window = Monitor()
+        else:
+            window = Files() if action == "files" else Center(cfg)
         window.show()
         return app.exec_()
     except (OSError, ValueError) as err:

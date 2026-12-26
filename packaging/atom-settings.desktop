@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Atom Settings
+Name[ru]=Настройки Atom
+Exec=/usr/bin/atom-desktop settings
+Icon=atom-desktop
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;

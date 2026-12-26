@@ -72,6 +72,12 @@ profile.save(dict(cfg, scene=1, gap=19), cfg)
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
 wait_windows(expected, expected)
+for action in ("launcher", "windows", "monitor", "logout"):
+    with sway_ipc.session(runtime) as wm:
+        wm.command(f"exec atom-ui {action}")
+    wait_windows({"atom-" + action})
+    with sway_ipc.session(runtime) as wm:
+        wm.command(f'[app_id="^atom-{action}$"] kill')
 with sway_ipc.session(runtime) as wm:
     try:
         wm.command("exit")

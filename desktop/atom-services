@@ -1,0 +1,15 @@
+#!/bin/sh
+# Children of this script belong to the selected graphical session.
+set -eu
+[ -n "${ATOM_RUNTIME:-}" ] && [ -n "${SWAYSOCK:-}" ] || exit 1
+if [ "$ATOM_KIND" = login ]; then
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP SWAYSOCK || true
+    if [ -x /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 ]; then
+        /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 &
+    elif [ -x /usr/libexec/polkit-mate-authentication-agent-1 ]; then
+        /usr/libexec/polkit-mate-authentication-agent-1 &
+    fi
+fi
+if command -v mako >/dev/null; then
+    exec mako -c "$ATOM_ROOT/desktop/mako.conf"
+fi

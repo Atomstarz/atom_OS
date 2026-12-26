@@ -28,6 +28,10 @@ def doctor():
     packages = {"cargo": "cargo", "rustc": "rustc", "cc": "gcc libc6-dev", "sway": "sway",
                 "swaybar": "sway", "swaybg": "swaybg", "foot": "foot",
                 "dbus-run-session": "dbus-daemon"}
+    if (Path(__file__).resolve().parents[1] / "atom-session").is_file():
+        for tool in ("cargo", "rustc", "cc"):
+            del packages[tool]
+    packages["gio"] = "libglib2.0-bin"
     missing = list(dict.fromkeys(pkg for exe, pkg in packages.items() if not shutil.which(exe)))
     check("Сборка и запуск сеанса", not missing, "нужны пакеты " + " ".join(missing))
     display = os.getenv("WAYLAND_DISPLAY")

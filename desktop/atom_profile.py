@@ -18,6 +18,8 @@ ACTIONS = {
     "settings": ("Настройки", "S", "exec atom-ui settings"),
     "cycle": ("Сменить режим", "M", "exec atom-ui cycle"),
     "float": ("Отделить окно или вернуть в сетку", "G", "floating toggle"),
+    "launcher": ("Приложения", "P", "exec atom-ui launcher"),
+    "monitor": ("Монитор системы", "R", "exec atom-ui monitor"),
     "close": ("Закрыть активное окно", "Q", "kill"),
 }
 
@@ -51,7 +53,14 @@ def profile_path():
 
 
 def read_profile(path):
-    return validate(json.loads(path.read_text(encoding="utf-8")))
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    keys = cfg.get("keys") if isinstance(cfg, dict) else None
+    if isinstance(keys, dict) and set(keys) == set(ACTIONS) - {"launcher", "monitor"}:
+        # Keep every v0.2 shortcut, even if it already uses a new default key.
+        for action in ("launcher", "monitor"):
+            prefer = ACTIONS[action][1]
+            keys[action] = next(k for k in prefer + "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if k not in keys.values())
+    return validate(cfg)
 
 
 def load():
@@ -79,9 +88,10 @@ def config(cfg, directory):
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(directory)):
         raise ValueError("Неподдерживаемый путь XDG_RUNTIME_DIR")
     accent = cfg["accent"]
+    login = os.getenv("ATOM_KIND") == "login"
     lines = [
-        "# Atom • generated for the nested session only",
-        "xwayland disable", "font pango:Sans 10", "focus_follows_mouse no",
+        "# Atom • generated for this session",
+        "xwayland enable" if login else "xwayland disable", "font pango:Sans 10", "focus_follows_mouse no",
         "floating_modifier Mod1 normal", "default_border normal 2",
         "default_floating_border normal 2", "title_align center",
         "input type:keyboard xkb_layout us,ru",
@@ -90,10 +100,25 @@ def config(cfg, directory):
         f"client.focused {accent} #1c2a2e #e2ebea {accent} {accent}",
         "client.unfocused #28363b #141b1e #93a5aa #28363b #28363b",
         f"output * bg {directory}/scene{cfg['scene']}.png fill",
-        "bindsym Mod1+Shift+Escape exit",
+        "bindsym --no-repeat Mod1+Shift+Escape exec atom-ui logout",
+        "bindsym --no-repeat Mod1+space exec atom-ui launcher",
+        "bindsym --no-repeat Mod1+Tab exec atom-ui windows",
+        "bindsym Mod1+F11 fullscreen toggle",
+        "bindsym Mod1+Up focus up", "bindsym Mod1+Down focus down",
+        "bindsym Mod1+Shift+Left move left", "bindsym Mod1+Shift+Right move right",
+        "bindsym Mod1+Shift+Up move up", "bindsym Mod1+Shift+Down move down",
         "bindsym Mod1+Return exec foot",
         "bindsym Mod1+Left focus left", "bindsym Mod1+Right focus right",
     ]
+    if login:
+        lines.extend([
+            "bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
+            "bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-",
+            "bindsym XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+            "input type:touchpad tap enabled",
+        ])
+        if not Path("/etc/atom-live").exists():
+            lines.append("bindsym Mod4+l exec swaylock -c 10191d")
     for action, (_, _, command) in ACTIONS.items():
         key = cfg["keys"][action].lower()
         lines.append(f"bindsym --no-repeat --to-code Mod1+{key} {command}")
@@ -104,13 +129,14 @@ def config(cfg, directory):
         lines.append("for_window [all] floating enable")
     elif cfg["mode"] == 2:
         lines.append('for_window [app_id="^atom-settings$"] floating enable')
+    lines.append('for_window [app_id="^atom-(launcher|windows|logout)$"] floating enable, move position center')
     lines.extend(["bar {", "    position top", "    height 34",
                   "    status_command atom-session status",
                   "    colors {", "        background #10191d",
                   "        statusline #c0d3d4",
                   f"        focused_workspace {accent} {accent} #132820",
                   "        inactive_workspace #10191d #10191d #93a5aa",
-                  "    }", "}", "exec atom-ui settings"])
+                  "    }", "}", "exec atom-services", "exec atom-ui settings"])
     return "\n".join(lines) + "\n"
 
 

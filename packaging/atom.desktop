@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Atom
+Comment=Atom Desktop on Debian
+Exec=/usr/bin/atom-desktop login
+TryExec=/usr/bin/atom-desktop
+Type=Application

@@ -3,7 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 export ATOM_ROOT="$root"
 case "${1:-settings}" in
-  settings|files) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
+  settings|files|launcher|monitor|windows|logout) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
   bench) shift; exec /usr/bin/python3 "$root/desktop/bench.py" "$@" ;;
   doctor|restore) exec /usr/bin/python3 "$root/desktop/maintenance.py" "$@" ;;
   session)
@@ -17,5 +17,5 @@ case "${1:-settings}" in
     cd "$root"
     QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests -v
     cargo test --offline --locked ;;
-  *) echo "Использование: ./atom [settings|files|session|doctor|bench|restore|test]" >&2; exit 2 ;;
+  *) echo "Использование: ./atom [settings|files|launcher|monitor|session|doctor|bench|restore|test]" >&2; exit 2 ;;
 esac

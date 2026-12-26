@@ -14,7 +14,7 @@ jobs:
       - name: Install system packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cargo rustc gcc libc6-dev python3-pyqt5 python3-pyqt5.qtsvg qtwayland5 sway swaybg foot dbus-daemon fonts-dejavu-core fonts-noto-core
+          apt-get install -y --no-install-recommends cargo rustc gcc libc6-dev python3-pyqt5 python3-pyqt5.qtsvg qtwayland5 sway swaybg foot dbus-daemon fonts-dejavu-core fonts-noto-core python3-gi gir1.2-glib-2.0 libglib2.0-bin desktop-file-utils mako-notifier
           useradd --create-home tester
           cp -a . /home/tester/atom
           chown -R tester:tester /home/tester/atom
@@ -24,3 +24,19 @@ jobs:
         run: runuser -u tester -- sh -c 'cd /home/tester/atom && ./atom bench --json'
       - name: Test nested Wayland session
         run: runuser -u tester -- sh -c 'cd /home/tester/atom && dbus-run-session -- tests/smoke.sh'
+      - name: Build and verify Debian package
+        run: |
+          desktop-file-validate packaging/*.desktop
+          runuser -u tester -- sh -c 'cd /home/tester/atom && packaging/build-deb'
+          mkdir dist
+          cp /home/tester/atom/dist/*.deb dist/
+          apt-get install -y --no-install-recommends ./dist/*.deb
+          test -x /usr/lib/atom-desktop/atom-session
+          test -f /usr/share/wayland-sessions/atom.desktop
+          runuser -u tester -- sh -c 'cd /home/tester/atom && ATOM_INSTALLED=1 dbus-run-session -- tests/smoke.sh'
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: atom-debian13-amd64
+          path: dist/
+          if-no-files-found: error

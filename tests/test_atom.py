@@ -127,9 +127,9 @@ class Profile(Sandbox):
         for m, rule in enumerate(("[all]", "", '^atom-settings$')):
             out = p.config(dict(self.cfg, mode=m), self.root)
             self.assertIn("exec atom-ui settings", out)
-            self.assertIn("Mod1+Shift+Escape exit", out)
+            self.assertIn("Mod1+Shift+Escape exec atom-ui logout", out)
             self.assertIn("gaps inner 12", out)
-            self.assertEqual(out.count("for_window"), int(m != 1))
+            self.assertEqual(out.count("for_window"), 1 + int(m != 1))
             self.assertIn(rule, out)
 
     def test_other_session_untouched(self):

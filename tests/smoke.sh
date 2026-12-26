@@ -25,7 +25,9 @@ while ! test -S "$XDG_RUNTIME_DIR/wayland-1" && ! test -S "$XDG_RUNTIME_DIR/wayl
     sleep .1
 done
 export WAYLAND_DISPLAY="$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f\n' | head -n1)"
-./atom session &
+if [ "${ATOM_INSTALLED:-}" = 1 ]; then atom-desktop session &
+else ./atom session &
+fi
 nested=$!
 export ATOM_RUNTIME="$XDG_RUNTIME_DIR/atom-$nested"
 /usr/bin/python3 tests/check_session.py

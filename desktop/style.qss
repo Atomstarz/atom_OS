@@ -39,3 +39,12 @@ QScrollBar:vertical {width:7px;background:#152025}
 QScrollBar::handle:vertical {background:#425359;border-radius:3px;min-height:24px}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height:0}
 QToolTip {color:#d7e3e3;background:#233339;border:1px solid #425359;padding:4px}
+QLineEdit {background:#0f181c;border:1px solid #35454b;border-radius:8px;padding:10px;selection-background-color:#336453}
+QLineEdit:focus {border-color:ACCENT}
+QListWidget, QTableWidget, QPlainTextEdit {background:#111b20;border:1px solid #2a383d;border-radius:9px;padding:5px;outline:0}
+QListWidget::item {border-radius:6px;padding:2px 8px}
+QListWidget::item:hover {background:#1b292e}
+QListWidget::item:selected, QTableWidget::item:selected {color:ACCENT;background:#253b3c}
+QMenu {background:#19262b;border:1px solid #35474c;padding:5px}
+QMenu::item {padding:6px 12px}
+QMenu::item:selected {background:#2c4542}
