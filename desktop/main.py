@@ -3,7 +3,6 @@ import copy
 import os
 from pathlib import Path
 import platform
-import subprocess
 import sys
 
 from PyQt5.QtCore import Qt, QDir, QSize, QFileSystemWatcher, QTimer
@@ -145,7 +144,11 @@ class Center(QWidget):
         parent = prefs.profile_path().parent
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.watcher.addPath(str(parent))
-        self.watcher.directoryChanged.connect(lambda: QTimer.singleShot(60, self.sync))
+        self.sync_timer = QTimer(self)
+        self.sync_timer.setSingleShot(True)
+        self.sync_timer.setInterval(60)
+        self.sync_timer.timeout.connect(self.sync)
+        self.watcher.directoryChanged.connect(lambda: self.sync_timer.start())
 
     def sync(self):
         try:
@@ -334,7 +337,7 @@ class Center(QWidget):
     def save(self):
         try:
             prefs.save(self.cfg, self.committed)
-        except (ValueError, OSError, subprocess.SubprocessError) as err:
+        except (ValueError, OSError) as err:
             QMessageBox.warning(self, "Не удалось применить", str(err))
             return
         self.committed = copy.deepcopy(self.cfg)
@@ -398,16 +401,10 @@ class Files(QWidget):
 
 def main(argv):
     action = argv[0] if argv else "settings"
-    if action not in ("prepare", "cycle", "settings", "files"):
+    if action not in ("prepare", "settings", "files"):
         return 2
     try:
         cfg = prefs.load()
-        if action == "cycle":
-            if not prefs.runtime():
-                raise ValueError("Нет сеанса Atom")
-            updated = dict(cfg, mode=(cfg["mode"]+1) % len(prefs.MODES))
-            prefs.save(updated, cfg)
-            return 0
         app = QApplication(["atom-" + action])
         app.setStyle("Fusion")
         app.setDesktopFileName("atom-" + action)
@@ -426,6 +423,6 @@ def main(argv):
         window = Files() if action == "files" else Center(cfg)
         window.show()
         return app.exec_()
-    except (OSError, ValueError, subprocess.SubprocessError) as err:
+    except (OSError, ValueError) as err:
         print(f"Atom: {err}", file=sys.stderr)
         return 1

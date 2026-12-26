@@ -1,5 +1,13 @@
 #!/usr/bin/python3
 import sys
-from main import main
 
-sys.exit(main(sys.argv[1:]))
+# A hotkey must not initialize Qt, connect to the display or import the UI.
+if sys.argv[1:] == ["cycle"]:
+    import atom_profile
+    try:
+        atom_profile.cycle()
+    except (OSError, ValueError) as err:
+        sys.exit(f"Atom: {err}")
+else:
+    from main import main
+    sys.exit(main(sys.argv[1:]))

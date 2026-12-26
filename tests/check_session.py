@@ -1,0 +1,70 @@
+"""Inspect a disposable nested compositor by its config path, never the outer one."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
+import atom_profile as profile
+import sway_ipc
+
+runtime = Path(os.environ["ATOM_RUNTIME"])
+expected = {"atom-settings", "atom-files", "foot"}
+
+
+def find_socket():
+    deadline = time.monotonic() + 16
+    errors = {}
+    while time.monotonic() < deadline:
+        for path in runtime.parent.glob("sway-ipc.*.sock"):
+            os.environ["SWAYSOCK"] = str(path)
+            try:
+                with sway_ipc.session(runtime):
+                    return
+            except (OSError, ValueError) as err:
+                errors[path.name] = str(err)
+        time.sleep(.15)
+    raise RuntimeError(f"No socket for {runtime}. Attempts: {errors}. "
+                       f"Runtime entries: {[p.name for p in runtime.parent.iterdir()]}")
+
+
+def windows(node, floating=False):
+    if node.get("app_id"):
+        yield node["app_id"], floating
+    for key in ("nodes", "floating_nodes"):
+        for child in node.get(key, []):
+            yield from windows(child, floating or key == "floating_nodes")
+
+
+def wait_windows(ids, floating=None):
+    deadline = time.monotonic() + 12
+    while True:
+        with sway_ipc.session(runtime) as wm:
+            seen = dict(windows(wm.request(sway_ipc.GET_TREE)))
+        if ids <= seen.keys() and (floating is None or
+                                    {k for k in ids if seen[k]} == floating):
+            print("Observed floating states:", seen, flush=True)
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Expected {ids}, floating {floating}. Got {seen}")
+        time.sleep(.15)
+
+
+find_socket()
+wait_windows({"atom-settings"})
+with sway_ipc.session(runtime) as wm:
+    wm.command("exec atom-ui files")
+    wm.command("exec foot")
+wait_windows(expected, expected)
+for mode, floating in [(1, set()), (2, {"atom-settings"}), (0, expected)]:
+    subprocess.run(["desktop/atom-ui", "cycle"], check=True, timeout=15)
+    if (runtime / "mode").read_text() != profile.MODES[mode] or profile.load()["mode"] != mode:
+        raise RuntimeError("Stored mode and bar disagree")
+    wait_windows(expected, floating)
+
+with sway_ipc.session(runtime) as wm:
+    try:
+        wm.command("exit")
+    except ConnectionError:  # Compositor may exit before flushing its reply.
+        pass

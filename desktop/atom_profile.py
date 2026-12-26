@@ -3,8 +3,9 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import tempfile
+
+import sway_ipc
 
 MODES = ("Свободный", "Тайлинг", "Гибридный")
 ACCENTS = ("#9ad9bc", "#90c4df", "#c3b4e8", "#e7be8b", "#e79899", "#ccd9dc")
@@ -112,37 +113,6 @@ def runtime():
     return Path(value) if value else None
 
 
-def ipc(*args):
-    return subprocess.run(["swaymsg", "-r", *args], check=True, timeout=4,
-                          capture_output=True, text=True).stdout
-
-
-def guard(directory):
-    if not os.getenv("SWAYSOCK"):
-        raise ValueError("Сокет Atom недоступен")
-    loaded = json.loads(ipc("-t", "get_version")).get("loaded_config_file_name")
-    if not loaded or Path(loaded).resolve() != (directory / "sway.conf").resolve():
-        raise ValueError("Команда отменена. Активен другой сеанс Sway.")
-
-
-def apply(cfg, change_mode):
-    ipc("reload")
-    ipc(f"gaps inner all set {cfg['gap']}")
-    if not change_mode:
-        return
-    tree = json.loads(ipc("-t", "get_tree"))
-
-    def visit(node):
-        if node.get("name") == "__i3_scratch":
-            return
-        if node.get("app_id") and type(node.get("id")) is int:
-            floating = cfg["mode"] == 0 or (cfg["mode"] == 2 and node["app_id"] == "atom-settings")
-            ipc(f"[con_id={node['id']}] floating " + ("enable" if floating else "disable"))
-        for child in node.get("nodes", []) + node.get("floating_nodes", []):
-            visit(child)
-    visit(tree)
-
-
 def prepare(cfg, directory):
     write(directory / "sway.conf", config(cfg, directory))
     write(directory / "mode", MODES[cfg["mode"]])
@@ -158,13 +128,23 @@ def save(cfg, expected=None):
     if directory is None:
         write(profile_path(), data)
         return
-    guard(directory)
     change_mode = previous["mode"] != cfg["mode"]
-    try:
-        prepare(cfg, directory)
-        apply(cfg, change_mode)
-        write(profile_path(), data)
-    except Exception:
-        prepare(previous, directory)
-        apply(previous, change_mode)
-        raise
+    with sway_ipc.session(directory) as wm:
+        try:
+            prepare(cfg, directory)
+            wm.apply(cfg, change_mode)
+            write(profile_path(), data)
+        except (ValueError, OSError) as exc:
+            try:
+                prepare(previous, directory)
+                wm.apply(previous, change_mode)
+            except (ValueError, OSError) as rollback:
+                raise OSError(f"{exc}. Откат не завершён: {rollback}") from exc
+            raise
+
+
+def cycle():
+    if not runtime():
+        raise ValueError("Нет сеанса Atom")
+    original = load()
+    save(dict(original, mode=(original["mode"]+1) % len(MODES)), original)

@@ -1,17 +1,18 @@
-import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
 import atom_profile as p
+import sway_ipc
 from main import Center, Files, QApplication
 
 app = QApplication(["atom-tests"])
@@ -77,30 +78,32 @@ class Profile(Sandbox):
 
     def test_other_session_untouched(self):
         os.environ.update(ATOM_RUNTIME=str(self.root), SWAYSOCK="test")
-        with patch.object(p, "ipc", return_value='{"loaded_config_file_name":"/wrong"}') as ipc:
+        with patch("sway_ipc.socket.socket"), patch.object(
+            sway_ipc.Sway, "request", return_value={"loaded_config_file_name": "/wrong"}
+        ) as request:
             with self.assertRaises(ValueError):
                 p.save(self.cfg)
-            ipc.assert_called_once_with("-t", "get_version")
+            request.assert_called_once_with(sway_ipc.GET_VERSION)
         self.assertFalse((self.root / "sway.conf").exists())
 
     def test_recover_after_rejected_apply(self):
         os.environ.update(ATOM_RUNTIME=str(self.root), SWAYSOCK="test")
         p.prepare(self.cfg, self.root)
         before = (self.root / "sway.conf").read_bytes()
-        with patch.object(p, "guard"), patch.object(p, "apply", side_effect=[OSError(), None]) as apply:
+        wm = Mock()
+        wm.apply.side_effect = [OSError(), None]
+        with patch("sway_ipc.session", return_value=nullcontext(wm)):
             with self.assertRaises(OSError):
                 p.save(dict(self.cfg, mode=2))
-            self.assertEqual(apply.call_count, 2)
+            self.assertEqual(wm.apply.call_count, 2)
         self.assertEqual(before, (self.root / "sway.conf").read_bytes())
         self.assertEqual(p.load(), self.cfg)
 
     def test_window_tree(self):
-        tree = {"nodes": [{"app_id": "foot", "id": 9}],
-                "floating_nodes": [{"app_id": "atom-settings", "id": 4}]}
-        with patch.object(p, "ipc", return_value=json.dumps(tree)) as ipc:
-            p.apply(dict(self.cfg, mode=2), True)
-            ipc.assert_any_call("[con_id=9] floating disable")
-            ipc.assert_any_call("[con_id=4] floating enable")
+        tree = {"nodes": [{"app_id": "atom-settings", "id": 4}],
+                "floating_nodes": [{"app_id": "foot", "id": 9}]}
+        self.assertEqual(list(sway_ipc.layout_commands(tree, 2)), [
+            "[con_id=4] floating enable", "[con_id=9] floating disable"])
 
     def test_generate_assets(self):
         env = dict(os.environ, ATOM_RUNTIME=str(self.root))
@@ -117,7 +120,13 @@ class Desktop(Sandbox):
         self.win = Center(self.cfg)
         self.win.show()
         app.processEvents()
-        self.addCleanup(self.win.deleteLater)
+        self.addCleanup(self.dispose, self.win)
+
+    @staticmethod
+    def dispose(win):
+        win.hide()
+        win.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_pages(self):
         for size in [(924, 636), (600, 460)]:
@@ -168,5 +177,4 @@ class Desktop(Sandbox):
         app.processEvents()
         self.assertTrue(view.model.isReadOnly())
         self.assertEqual(view.current, self.root)
-        view.close()
-        view.deleteLater()
+        self.dispose(view)

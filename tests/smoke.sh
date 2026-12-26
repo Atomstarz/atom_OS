@@ -28,28 +28,7 @@ export WAYLAND_DISPLAY="$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -pri
 ./atom session &
 nested=$!
 export ATOM_RUNTIME="$XDG_RUNTIME_DIR/atom-$nested"
-i=0
-while :; do
-    for sock in "$XDG_RUNTIME_DIR"/sway-ipc.*.sock; do
-        if [ -S "$sock" ] && swaymsg -s "$sock" -r -t get_version 2>/dev/null | grep -q "atom-$nested/sway.conf"; then
-            export SWAYSOCK="$sock"
-            if swaymsg -r -t get_tree | grep -q atom-settings; then break 2; fi
-        fi
-    done
-    i=$((i+1))
-    [ "$i" -lt 200 ] || { echo "No nested settings window" >&2; exit 1; }
-    sleep .2
-done
-swaymsg 'exec atom-ui files'
-swaymsg 'exec foot'
-sleep 3
-swaymsg -r -t get_tree | grep -q atom-files
-swaymsg -r -t get_tree | grep -q foot
-for mode in 'Тайлинг' 'Гибридный' 'Свободный'; do
-    desktop/atom-ui cycle
-    grep -q "$mode" "$ATOM_RUNTIME/mode"
-done
-swaymsg exit || true
+/usr/bin/python3 tests/check_session.py
 wait "$nested"
 nested=''
 test ! -d "$ATOM_RUNTIME"
