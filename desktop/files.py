@@ -130,7 +130,7 @@ class Files(QWidget):
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self.refresh)
+        self.tabs.currentChanged.connect(self.activate_tab)
         self.note = QLabel()
         self.note.setObjectName("dim")
         self.note.setTextFormat(Qt.PlainText)
@@ -206,6 +206,11 @@ class Files(QWidget):
         tab = self.tabs.widget(n)
         self.tabs.removeTab(n)
         tab.deleteLater()
+
+    def activate_tab(self):
+        if self.page is not None:
+            self.refresh()
+            self.page.view.setFocus()
 
     def refresh(self):
         if self.page is None:
@@ -344,6 +349,7 @@ class Files(QWidget):
 
     def finished(self):
         self.setEnabled(True)
+        self.page.view.setFocus()
         self.note.setText(self.job.error or "Готово")
         self.job.deleteLater()
         self.job = None

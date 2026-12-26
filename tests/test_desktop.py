@@ -314,3 +314,37 @@ class DesktopTest(unittest.TestCase):
             run.assert_not_called()
             view.ok.click()
             run.assert_called_once_with(["systemctl", "poweroff"], check=True, timeout=5)
+
+    def test_paste_after_closing_source_tab_keeps_keyboard_focus(self):
+        from PyQt5.QtCore import Qt, QItemSelectionModel
+        from PyQt5.QtTest import QTest
+        folder = self.root / "сессия"
+        folder.mkdir()
+        doc = folder / "заметки.txt"
+        doc.write_text("test")
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        self.addCleanup(app.clipboard().clear)
+        view.show()
+        view.go(self.root)
+        app.processEvents()
+        QTest.keyClick(view, Qt.Key_T, Qt.ControlModifier)
+        view.go(folder)
+        index = view.model.index(str(doc))
+        view.page.view.selectionModel().setCurrentIndex(
+            index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        self.assertEqual(view.selected(), [doc])
+        QTest.keyClick(view.page.view, Qt.Key_C, Qt.ControlModifier)
+        QTest.keyClick(view.page.view, Qt.Key_W, Qt.ControlModifier)
+        app.processEvents()
+        self.assertEqual(view.current, self.root)
+        self.assertTrue(view.page.view.hasFocus())
+        QTest.keyClick(view.page.view, Qt.Key_V, Qt.ControlModifier)
+        for _ in range(100):
+            if view.job is None:
+                break
+            QTest.qWait(20)
+        self.assertIsNone(view.job)
+        self.assertEqual((self.root / doc.name).read_text(), "test")
+        self.assertTrue(view.page.view.hasFocus())
+        view.close()
