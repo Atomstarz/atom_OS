@@ -8,7 +8,7 @@ jobs:
     container: debian:trixie
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Install system packages
@@ -20,5 +20,7 @@ jobs:
           chown -R tester:tester /home/tester/atom
       - name: Test UI and Rust
         run: runuser -u tester -- sh -c 'cd /home/tester/atom && ./atom test && cargo build --locked --offline --release'
+      - name: Record session preparation time
+        run: runuser -u tester -- sh -c 'cd /home/tester/atom && ./atom bench --json'
       - name: Test nested Wayland session
         run: runuser -u tester -- sh -c 'cd /home/tester/atom && dbus-run-session -- tests/smoke.sh'

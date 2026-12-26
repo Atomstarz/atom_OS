@@ -13,7 +13,8 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileSystemM
                              QScrollArea, QSlider, QStackedWidget, QTreeView,
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
-from scene import Playground, wallpaper
+from scene import Playground
+from wallpaper import wallpaper
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
@@ -129,7 +130,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.1.0", "caption")
+        self.version = text("  ATOM   /   0.2.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -290,7 +291,7 @@ class Center(QWidget):
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.1.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.2.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -469,7 +470,7 @@ class Files(QWidget):
 
 def main(argv):
     action = argv[0] if argv else "settings"
-    if action not in ("prepare", "settings", "files"):
+    if action not in ("settings", "files"):
         return 2
     try:
         cfg = prefs.load()
@@ -478,15 +479,6 @@ def main(argv):
         app.setDesktopFileName("atom-" + action)
         app.setApplicationName("atom-" + action)
         app.setWindowIcon(QIcon(str(HERE / "atom.svg")))
-        if action == "prepare":
-            runtime = prefs.runtime()
-            if runtime is None:
-                raise ValueError("Нет каталога сеанса")
-            for n in range(len(prefs.SCENES)):
-                if not wallpaper(n, 1920, 1080).save(str(runtime / f"scene{n}.png")):
-                    raise OSError("Не удалось сохранить обои")
-            prefs.prepare(cfg, runtime)
-            return 0
         style(cfg)
         window = Files() if action == "files" else Center(cfg)
         window.show()

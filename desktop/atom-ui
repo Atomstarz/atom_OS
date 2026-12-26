@@ -1,12 +1,18 @@
 #!/usr/bin/python3
 import sys
 
-# A hotkey must not initialize Qt, connect to the display or import the UI.
-if sys.argv[1:] == ["cycle"]:
+# Neither hotkeys nor session setup need a connection to a display.
+if sys.argv[1:] in (["cycle"], ["prepare"]):
     import atom_profile
     try:
-        atom_profile.cycle()
-    except (OSError, ValueError) as err:
+        if sys.argv[1] == "cycle":
+            atom_profile.cycle()
+        else:
+            directory = atom_profile.runtime()
+            if directory is None:
+                raise ValueError("Нет каталога сеанса")
+            atom_profile.prepare(atom_profile.load(), directory)
+    except (ImportError, OSError, ValueError) as err:
         sys.exit(f"Atom: {err}")
 else:
     try:

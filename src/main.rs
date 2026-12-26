@@ -7,7 +7,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{self, Command};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -38,13 +38,19 @@ fn start() -> Result<()> {
         return Err("Сеанс Atom уже запущен внутри этого окна.".into());
     }
     let root = PathBuf::from(env::var("ATOM_ROOT")?).canonicalize()?;
-    let dir = PathBuf::from(env::var("XDG_RUNTIME_DIR")?)
-        .join(format!("atom-{}", process::id()));
+    let base = PathBuf::from(env::var("XDG_RUNTIME_DIR")?);
+    if !base.is_absolute() {
+        return Err("Некорректный каталог XDG_RUNTIME_DIR".into());
+    }
+    let dir = base.join(format!("atom-{}", process::id()));
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
     let rt = Runtime(dir);
     let config = rt.0.join("sway.conf");
     let bin = env::current_exe()?.canonicalize()?;
-    let mut paths = vec![root.join("desktop"), bin.parent().ok_or("Нет каталога bin")?.to_owned()];
+    let mut paths = vec![
+        root.join("desktop"),
+        bin.parent().ok_or("Нет каталога bin")?.to_owned(),
+    ];
     paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
     let path = env::join_paths(paths)?;
 
@@ -77,7 +83,11 @@ fn start() -> Result<()> {
 fn used_mib(info: &str) -> Option<u64> {
     let kb = |field: &str| -> Option<u64> {
         info.lines().find_map(|line| {
-            line.strip_prefix(field)?.split_whitespace().next()?.parse().ok()
+            line.strip_prefix(field)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
         })
     };
     Some(kb("MemTotal:")?.checked_sub(kb("MemAvailable:")?)? / 1024)
@@ -87,21 +97,31 @@ fn used_mib(info: &str) -> Option<u64> {
 fn status() -> Result<()> {
     let rt = PathBuf::from(env::var("ATOM_RUNTIME")?);
     let mut clock = String::new();
-    let mut tick = 0;
+    let mut displayed = None;
     loop {
-        if tick == 0 {
+        // Keep local timezone handling in date, but spawn it only on minute changes.
+        let minute = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() / 60;
+        if displayed != Some(minute) {
+            displayed = Some(minute);
             if let Ok(date) = Command::new("date").arg("+%d.%m   %H:%M").output() {
                 clock = String::from_utf8_lossy(&date.stdout).trim().to_string();
             }
         }
         let mode = fs::read_to_string(rt.join("mode")).unwrap_or_default();
-        let mem = fs::read_to_string("/proc/meminfo").ok()
+        let mem = fs::read_to_string("/proc/meminfo")
+            .ok()
             .and_then(|s| used_mib(&s))
-            .map(|m| format!("RAM  {m} MiB")).unwrap_or_default();
-        if writeln!(io::stdout(), "atom    /    {}      ·      {mem}      ·      {clock}   ", mode.trim()).is_err() {
+            .map(|m| format!("RAM  {m} MiB"))
+            .unwrap_or_default();
+        if writeln!(
+            io::stdout(),
+            "atom    /    {}      ·      {mem}      ·      {clock}   ",
+            mode.trim()
+        )
+        .is_err()
+        {
             return Ok(());
         }
-        tick = (tick + 1) % 5;
         thread::sleep(Duration::from_secs(2));
     }
 }

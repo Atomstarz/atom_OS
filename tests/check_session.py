@@ -64,6 +64,14 @@ for mode, floating in [(1, set()), (2, {"atom-settings"}), (0, expected)]:
         raise RuntimeError("Stored mode and bar disagree")
     wait_windows(expected, floating)
 
+# First use of a different wallpaper must work without pre-rendering all of them.
+cfg = profile.load()
+if (runtime / "scene1.png").exists():
+    raise RuntimeError("Unused wallpaper generated on startup")
+profile.save(dict(cfg, scene=1, gap=19), cfg)
+if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
+    raise RuntimeError("Failed to apply scene or gaps")
+wait_windows(expected, expected)
 with sway_ipc.session(runtime) as wm:
     try:
         wm.command("exit")

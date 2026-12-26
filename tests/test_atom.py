@@ -165,8 +165,13 @@ class Profile(Sandbox):
         env = dict(os.environ, ATOM_RUNTIME=str(self.root))
         subprocess.run([str(Path(__file__).resolve().parents[1] / "desktop/atom-ui"), "prepare"],
                        env=env, check=True)
+        self.assertEqual(list(self.root.glob("scene*.png")), [self.root / "scene0.png"])
         for i in range(3):
+            p.ensure_scene(i, self.root)
             self.assertTrue((self.root / f"scene{i}.png").read_bytes().startswith(b"\x89PNG"))
+            with patch("wallpaper.wallpaper") as render:
+                p.ensure_scene(i, self.root)
+                render.assert_not_called()
         self.assertIn("atom-session status", (self.root / "sway.conf").read_text())
 
 

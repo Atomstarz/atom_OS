@@ -156,8 +156,27 @@ def merge(base, local, latest):
     return validate(result)
 
 
+def ensure_scene(scene, directory):
+    path = directory / f"scene{scene}.png"
+    if path.is_file():
+        return
+    # The private runtime directory is fresh per session. Never publish a
+    # partially encoded image or import Qt for a normal layout keypress.
+    from wallpaper import wallpaper
+    fd, temp = tempfile.mkstemp(dir=directory, suffix=".png")
+    os.close(fd)
+    try:
+        if not wallpaper(scene, 1920, 1080).save(temp):
+            raise OSError("Не удалось сохранить обои")
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
 def prepare(cfg, directory):
-    write(directory / "sway.conf", config(cfg, directory))
+    rendered = config(cfg, directory)
+    ensure_scene(cfg["scene"], directory)
+    write(directory / "sway.conf", rendered)
     write(directory / "mode", MODES[cfg["mode"]])
     write(directory / "active.json", encode(cfg))
 
@@ -180,6 +199,7 @@ def _save(cfg, previous):
             if previous != cfg:
                 store(cfg, previous)
             return
+        ensure_scene(cfg["scene"], directory)
         change_mode = active["mode"] != cfg["mode"]
         try:
             # Only publish the new mode to the bar after Sway accepts it.
