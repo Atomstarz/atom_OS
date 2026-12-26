@@ -1,5 +1,5 @@
 name: Atom on Debian 13
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -39,4 +39,37 @@ jobs:
         with:
           name: atom-debian13-amd64
           path: dist/
+          if-no-files-found: error
+  live:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live]'))
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: atom-debian13-amd64
+          path: dist
+      - name: Assemble Debian Live in an isolated container
+        run: live/make-iso
+      - name: Boot the ISO and open the launcher
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ovmf
+          python3 live/boot-test.py images/atom-live-amd64.iso
+          python3 live/boot-test.py images/atom-live-amd64.iso --efi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: atom-boot-check
+          path: screens/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: atom-live-amd64
+          path: images/
+          compression-level: 0
           if-no-files-found: error

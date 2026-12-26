@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+test -f live/build
+mkdir -p images
+(cd dist && sha256sum -c SHA256SUMS)
+docker run --rm --volume "$PWD/dist:/input:ro" --volume "$PWD/images:/out" \
+    --volume "$PWD/live:/scripts:ro" debian:trixie bash /scripts/build

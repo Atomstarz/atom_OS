@@ -1,0 +1,85 @@
+#!/bin/bash
+# Called in a disposable Debian container. Do not mount the host filesystem.
+set -euo pipefail
+test -f /.dockerenv && test -d /out && test -d /input || {
+    echo 'Use live/make-iso from the source checkout.' >&2; exit 2
+}
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y --no-install-recommends \
+    linux-image-amd64 live-boot live-boot-initramfs-tools initramfs-tools busybox \
+    systemd-sysv udev libpam-systemd dbus-user-session dbus-daemon kmod login \
+    locales keyboard-configuration console-setup-linux pciutils usbutils \
+    network-manager wpasupplicant iproute2 ca-certificates polkitd mate-polkit \
+    pipewire-audio wireplumber pavucontrol alsa-utils xdg-user-dirs \
+    xdg-desktop-portal-gtk xdg-desktop-portal-wlr libgl1-mesa-dri mesa-vulkan-drivers \
+    firefox-esr mousepad nano git unzip fonts-noto-core adwaita-icon-theme \
+    /input/atom-desktop_*.deb
+printf 'ru_RU.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n' >/etc/locale.gen
+locale-gen
+echo 'LANG=ru_RU.UTF-8' >/etc/default/locale
+echo 'LANG=ru_RU.UTF-8' >/etc/locale.conf
+useradd -m -s /bin/bash -G audio,video,render,netdev atom
+touch /etc/atom-live
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat >/etc/systemd/system/getty@tty1.service.d/atom.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin atom --noclear %I linux
+UNIT
+systemctl enable getty@tty1.service NetworkManager.service
+systemctl set-default multi-user.target
+cat > /home/atom/.bash_profile <<'PROFILE'
+if [ "$(tty)" = /dev/tty1 ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    export LANG=ru_RU.UTF-8
+    export WLR_RENDERER_ALLOW_SOFTWARE=1
+    if grep -qw atom.pixman /proc/cmdline; then export WLR_RENDERER=pixman; fi
+    if ! atom-desktop login >"$HOME/atom-session.log" 2>&1; then
+        export WLR_RENDERER=pixman
+        atom-desktop login >>"$HOME/atom-session.log" 2>&1
+    fi
+    echo 'Atom session stopped. See ~/atom-session.log or run atom-desktop login.'
+    tail -n 16 "$HOME/atom-session.log"
+fi
+PROFILE
+chown atom:atom /home/atom/.bash_profile
+kernel=$(ls -1 /lib/modules | sort -V | tail -1)
+update-initramfs -u -k "$kernel"
+mkdir -p /iso/live /iso/boot/grub /image
+cp "/boot/vmlinuz-$kernel" /iso/live/vmlinuz
+cp "/boot/initrd.img-$kernel" /iso/live/initrd.img
+# Copy system directories only. Exclude mounted build inputs and Docker runtime state.
+cd /image
+for tree in bin etc home lib lib64 opt root sbin srv usr var; do
+    if [ -e "/$tree" ]; then cp -a "/$tree" .; fi
+done
+mkdir -p boot dev proc sys run mnt media tmp
+chmod 1777 tmp
+rm -f etc/{hostname,hosts,resolv.conf,machine-id} var/lib/dbus/machine-id
+rm -rf var/lib/apt/lists/* var/cache/apt/archives/* var/log/* var/cache/debconf/*-old
+echo atom-live >etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 atom-live\n::1 localhost\n' >etc/hosts
+ln -s /run/NetworkManager/resolv.conf etc/resolv.conf
+mkdir -p var/lib/dbus
+touch etc/machine-id
+ln -s /etc/machine-id var/lib/dbus/machine-id
+# These policies are for the container, not the live system.
+rm -f usr/sbin/policy-rc.d etc/apt/apt.conf.d/docker-* etc/dpkg/dpkg.cfg.d/docker-*
+cd /
+apt-get install -y --no-install-recommends squashfs-tools grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools
+mksquashfs /image /iso/live/filesystem.squashfs -noappend -no-progress -comp zstd -Xcompression-level 5 -processors 2
+cat >/iso/boot/grub/grub.cfg <<'GRUB'
+set timeout=3
+set default=0
+menuentry 'Atom Desktop 0.3   /   Debian 13 Live' {
+    linux /live/vmlinuz boot=live components console=ttyS0,115200 console=tty0
+    initrd /live/initrd.img
+}
+menuentry 'Atom Desktop   /   Software rendering' {
+    linux /live/vmlinuz boot=live components atom.pixman console=ttyS0,115200 console=tty0
+    initrd /live/initrd.img
+}
+GRUB
+grub-mkrescue -o /out/atom-live-amd64.iso /iso
+cd /out
+sha256sum atom-live-amd64.iso >SHA256SUMS

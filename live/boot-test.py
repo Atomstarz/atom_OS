@@ -1,0 +1,77 @@
+"""Boot the unmodified ISO under software emulation, without a writable disk."""
+import shutil
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def check(iso, efi):
+    with tempfile.TemporaryDirectory() as tmp:
+        sock = Path(tmp)/"monitor.sock"
+        name = "uefi" if efi else "bios"
+        shots = Path("screens")
+        shots.mkdir(exist_ok=True)
+        args = ["qemu-system-x86_64", "-m", "2304", "-smp", "2", "-accel", "tcg",
+                "-cpu", "max", "-display", "none", "-vga", "virtio", "-nic", "none",
+                "-no-reboot", "-boot", "d", "-cdrom", str(iso),
+                "-serial", f"file:{shots}/{name}.log",
+                "-monitor", f"unix:{sock},server=on,wait=off"]
+        if efi:
+            nvram = Path(tmp)/"vars.fd"
+            shutil.copyfile("/usr/share/OVMF/OVMF_VARS_4M.fd", nvram)
+            args += ["-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                     "-drive", f"if=pflash,format=raw,file={nvram}"]
+        with subprocess.Popen(args) as vm:
+            try:
+                for _ in range(50):
+                    if sock.exists():
+                        break
+                    time.sleep(.2)
+                with socket.socket(socket.AF_UNIX) as control:
+                    control.settimeout(8)
+                    control.connect(str(sock))
+
+                    def command(text=None):
+                        if text:
+                            control.sendall((text+"\n").encode())
+                        reply = b""
+                        while not reply.endswith(b"(qemu) "):
+                            part = control.recv(65536)
+                            if not part:
+                                raise RuntimeError("Monitor disconnected")
+                            reply += part
+                        return reply
+
+                    command()
+                    for phase, marker in (("settings", "151e22"), ("launcher", "0f181c")):
+                        end = time.monotonic() + (240 if phase == "settings" else 45)
+                        shot = shots / f"{name}-{phase}.ppm"
+                        while time.monotonic() < end and vm.poll() is None:
+                            time.sleep(4)
+                            command(f"screendump {shot}")
+                            if not shot.exists():
+                                continue
+                            data = shot.read_bytes()
+                            primary = data.count(bytes.fromhex(marker))
+                            accent = data.count(bytes.fromhex("9ad9bc"))
+                            print(name, phase, primary, accent, flush=True)
+                            if primary > 5000 and accent > 10:
+                                break
+                        else:
+                            raise RuntimeError(f"No {phase} in {name}")
+                        if phase == "settings":
+                            command("sendkey alt-spc")
+            finally:
+                vm.terminate()
+                try:
+                    vm.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                print((shots/f"{name}.log").read_text(errors="replace")[-2000:])
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1]), "--efi" in sys.argv)
