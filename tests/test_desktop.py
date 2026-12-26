@@ -237,3 +237,80 @@ class DesktopTest(unittest.TestCase):
             view.search.setText("foot")
             self.assertEqual(view.table.rowCount(), 1)
             view.close()
+
+    def test_file_shortcuts_not_captured_by_compositor(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        conf = p.config(p.defaults(), self.root)
+        for key in ("Up", "Left", "Down", "Right"):
+            self.assertNotIn("Mod1+" + key, conf)
+            self.assertIn("Mod4+" + key + " focus", conf)
+        sub = self.root / "folder"
+        sub.mkdir()
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        view.show()
+        view.go(self.root)
+        view.go(sub)
+        app.processEvents()
+        QTest.keyClick(view.page.view, Qt.Key_Up, Qt.AltModifier)
+        self.assertEqual(view.current, self.root)
+        QTest.keyClick(view.page.view, Qt.Key_Left, Qt.AltModifier)
+        self.assertEqual(view.current, sub)
+        view.close()
+
+    def test_new_tab_when_current_directory_was_removed(self):
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        folder = self.root / "removed"
+        folder.mkdir()
+        view.go(folder)
+        folder.rmdir()
+        view.new_tab()
+        self.assertEqual(view.tabs.count(), 1)
+        self.assertIn("недоступна", view.note.text())
+        view.back()
+        self.assertEqual(view.current, Path.home())
+
+    def test_nested_exit_never_powers_off_host(self):
+        from PyQt5.QtWidgets import QComboBox
+        from launcher import ExitDialog
+        with patch.dict(os.environ, ATOM_RUNTIME=str(self.root), ATOM_KIND="nested"), \
+                patch("launcher.sway_ipc.session") as session, patch("launcher.subprocess.run") as run:
+            view = ExitDialog()
+            self.addCleanup(view.deleteLater)
+            self.assertIsNone(view.findChild(QComboBox))
+            view.ok.click()
+            session.return_value.__enter__.return_value.command.assert_called_once_with("exit")
+            view.action = "poweroff"
+            view.ok.click()
+            run.assert_not_called()
+
+    def test_power_selection_requires_confirmation(self):
+        from PyQt5.QtWidgets import QComboBox
+        from launcher import ExitDialog
+        with patch.dict(os.environ, ATOM_RUNTIME=str(self.root), ATOM_KIND="login"), \
+                patch("launcher.sway_ipc.session"), patch("launcher.subprocess.run") as run, \
+                patch("launcher.Path.exists", return_value=False):
+            view = ExitDialog()
+            self.addCleanup(view.deleteLater)
+            self.assertEqual(view.action, "logout")
+            choice = view.findChild(QComboBox)
+            for i, action in ((1, "reboot"), (2, "poweroff")):
+                choice.setCurrentIndex(i)
+                run.assert_not_called()
+                view.ok.click()
+                run.assert_called_once_with(["systemctl", action], check=True, timeout=5)
+                run.reset_mock()
+
+    def test_live_exit_warns_before_poweroff(self):
+        from launcher import ExitDialog
+        with patch.dict(os.environ, ATOM_RUNTIME=str(self.root), ATOM_KIND="login"), \
+                patch("launcher.sway_ipc.session"), patch("launcher.subprocess.run") as run, \
+                patch("launcher.Path.exists", return_value=True):
+            view = ExitDialog()
+            self.addCleanup(view.deleteLater)
+            self.assertIn("исчезнут", view.note.text())
+            run.assert_not_called()
+            view.ok.click()
+            run.assert_called_once_with(["systemctl", "poweroff"], check=True, timeout=5)

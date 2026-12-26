@@ -74,7 +74,7 @@ class Operation(QThread):
     def run(self):
         try:
             self.func()
-        except (OSError, ValueError, GLib.Error, RecursionError) as err:
+        except (OSError, ValueError, GLib.Error, RuntimeError) as err:
             self.error = str(err)
 
 
@@ -183,7 +183,13 @@ class Files(QWidget):
         return self.page.current
 
     def new_tab(self):
-        tab = Browser(self.current if self.page else Path.home())
+        try:
+            tab = Browser(self.current if self.page else Path.home())
+        except OSError as err:
+            if self.page is None:
+                raise
+            self.note.setText(str(err))
+            return
         tab.changed.connect(self.refresh)
         tab.view.doubleClicked.connect(self.enter)
         tab.view.customContextMenuRequested.connect(lambda _: self.menu())
@@ -216,7 +222,7 @@ class Files(QWidget):
         try:
             dest = Path(self.path.text()).expanduser()
             self.go(Path(os.path.abspath(self.current / dest)))
-        except RuntimeError as err:
+        except (RuntimeError, ValueError) as err:
             self.note.setText(str(err))
 
     def go(self, path):

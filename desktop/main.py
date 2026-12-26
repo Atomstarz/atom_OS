@@ -302,6 +302,7 @@ class Center(QWidget):
             content.addLayout(line(text(title, "", True), None, combo))
         box.addWidget(frame)
         box.addWidget(text("Alt + 1…4   ·   Рабочие пространства       Alt + Enter   ·   Терминал", "dim", True))
+        box.addWidget(text("Super + стрелки   ·   Выбрать окно       Super + Shift + стрелки   ·   Передвинуть", "dim", True))
         box.addWidget(text("Alt + Space   ·   Приложения       Alt + Tab   ·   Окна       Alt + Shift + Esc   ·   Выход", "hint", True))
 
     def system(self, box):

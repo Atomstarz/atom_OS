@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib
 from PyQt5.QtCore import Qt, QEvent, QProcess, QSize
 from PyQt5.QtGui import QIcon, QKeySequence
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                             QLineEdit, QListWidget, QListWidgetItem, QShortcut)
+                             QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut)
 import atom_profile as prefs
 import sway_ipc
 
@@ -32,6 +32,10 @@ def programs():
         if command[0] == "atom-ui":
             if command[-1] in ("logout", "windows") and not prefs.runtime():
                 continue
+            if command[-1] == "logout" and os.getenv("ATOM_KIND") == "login":
+                terms += " выключить питание poweroff"
+                if not Path("/etc/atom-live").exists():
+                    terms += " перезагрузить reboot"
             command = (str(HERE / "atom-ui"), *command[1:])
         if command[0] == "swaylock" and (
                 os.getenv("ATOM_KIND") != "login" or Path("/etc/atom-live").exists()):
@@ -171,11 +175,21 @@ class ExitDialog(QWidget):
         box = QVBoxLayout(self)
         box.setContentsMargins(22, 22, 22, 22)
         box.setSpacing(15)
-        live = Path("/etc/atom-live").exists() and os.getenv("ATOM_KIND") == "login"
+        login = os.getenv("ATOM_KIND") == "login"
+        live = login and Path("/etc/atom-live").exists()
+        self.action = "poweroff" if live else "logout"
         title = QLabel("Выключить Live-систему?" if live else "Завершить сеанс Atom?")
         title.setObjectName("h1")
         title.setWordWrap(True)
         box.addWidget(title)
+        if login and not live:
+            choice = QComboBox()
+            choice.setAccessibleName("Действие при выходе")
+            choice.addItem("Вернуться на экран входа", "logout")
+            choice.addItem("Перезагрузить компьютер", "reboot")
+            choice.addItem("Выключить компьютер", "poweroff")
+            choice.currentIndexChanged.connect(lambda i: self.select(choice.itemData(i)))
+            box.addWidget(choice)
         self.note = QLabel("Все изменения на Live-диске исчезнут. Скопируй важное на постоянный носитель."
                            if live else "Все программы этого сеанса закроются. Сохрани изменения перед выходом.")
         self.note.setTextFormat(Qt.PlainText)
@@ -184,21 +198,29 @@ class ExitDialog(QWidget):
         buttons = QHBoxLayout()
         cancel = QPushButton("Отмена")
         cancel.clicked.connect(self.close)
-        cancel.setFocus()
         buttons.addWidget(cancel)
-        ok = QPushButton("Выключить" if live else "Выйти")
-        ok.setObjectName("primary")
-        ok.clicked.connect(lambda: self.finish(live))
-        buttons.addWidget(ok)
+        self.ok = QPushButton("Выключить" if live else "Выйти")
+        self.ok.setObjectName("primary")
+        self.ok.clicked.connect(self.finish)
+        buttons.addWidget(self.ok)
         box.addLayout(buttons)
+        cancel.setFocus()
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.close)
 
-    def finish(self, live):
+    def select(self, action):
+        self.action = action
+        self.ok.setText({"logout": "Выйти", "reboot": "Перезагрузить", "poweroff": "Выключить"}[action])
+        self.note.setText("Все программы этого сеанса закроются. Сохрани изменения перед выходом."
+                          if action == "logout" else "Действие затронет весь компьютер. Сохрани работу во всех сеансах.")
+
+    def finish(self):
         try:
             with sway_ipc.session(prefs.runtime()) as wm:
-                if live:
-                    subprocess.run(["systemctl", "poweroff"], check=True, timeout=5)
-                else:
+                if self.action == "logout":
                     wm.command("exit")
+                elif os.getenv("ATOM_KIND") == "login" and self.action in ("reboot", "poweroff"):
+                    subprocess.run(["systemctl", self.action], check=True, timeout=5)
+                else:
+                    raise ValueError("Управление питанием доступно только в отдельном сеансе.")
         except (ValueError, OSError, subprocess.SubprocessError) as err:
             self.note.setText(str(err))

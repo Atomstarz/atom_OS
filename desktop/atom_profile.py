@@ -104,11 +104,11 @@ def config(cfg, directory):
         "bindsym --no-repeat Mod1+space exec atom-ui launcher",
         "bindsym --no-repeat Mod1+Tab exec atom-ui windows",
         "bindsym Mod1+F11 fullscreen toggle",
-        "bindsym Mod1+Up focus up", "bindsym Mod1+Down focus down",
-        "bindsym Mod1+Shift+Left move left", "bindsym Mod1+Shift+Right move right",
-        "bindsym Mod1+Shift+Up move up", "bindsym Mod1+Shift+Down move down",
+        "bindsym Mod4+Up focus up", "bindsym Mod4+Down focus down",
+        "bindsym Mod4+Shift+Left move left", "bindsym Mod4+Shift+Right move right",
+        "bindsym Mod4+Shift+Up move up", "bindsym Mod4+Shift+Down move down",
         "bindsym Mod1+Return exec foot",
-        "bindsym Mod1+Left focus left", "bindsym Mod1+Right focus right",
+        "bindsym Mod4+Left focus left", "bindsym Mod4+Right focus right",
     ]
     if login:
         lines.extend([
@@ -118,7 +118,7 @@ def config(cfg, directory):
             "input type:touchpad tap enabled",
         ])
         if not Path("/etc/atom-live").exists():
-            lines.append("bindsym Mod4+l exec swaylock -c 10191d")
+            lines.append("bindsym --no-repeat --to-code Mod4+l exec swaylock -c 10191d")
     for action, (_, _, command) in ACTIONS.items():
         key = cfg["keys"][action].lower()
         lines.append(f"bindsym --no-repeat --to-code Mod1+{key} {command}")

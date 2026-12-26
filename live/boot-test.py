@@ -69,6 +69,23 @@ def check(iso, efi):
                             command("sendkey esc")
                             time.sleep(.8)
                             command("sendkey alt-f")
+
+                    # Exercise the unprivileged Live user's normal shutdown path.
+                    # Only the VM receives these keys. Cancel has initial focus.
+                    command("sendkey alt-shift-esc")
+                    time.sleep(6)
+                    command(f"screendump {shots}/{name}-logout.ppm")
+                    command("sendkey tab")
+                    time.sleep(.5)
+                    command("sendkey spc")
+                    try:
+                        result = vm.wait(timeout=70)
+                    except subprocess.TimeoutExpired:
+                        command(f"screendump {shots}/{name}-timeout.ppm")
+                        raise
+                    if result:
+                        raise RuntimeError(f"QEMU exit status {result}")
+                    print(name, "Live shutdown complete", flush=True)
             finally:
                 vm.terminate()
                 try:
