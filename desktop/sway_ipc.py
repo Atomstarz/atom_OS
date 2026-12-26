@@ -74,7 +74,7 @@ def layout_commands(tree, mode):
             continue
         app_id = node.get("app_id")
         con = node.get("id")
-        if app_id and type(con) is int and con > 0:
+        if (app_id or node.get("window")) and type(con) is int and con > 0:
             target = (mode == 0 or (mode == 2 and app_id == "atom-settings")
                       or app_id in ("atom-launcher", "atom-windows", "atom-logout"))
             if target != floating:

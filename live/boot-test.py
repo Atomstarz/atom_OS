@@ -46,7 +46,8 @@ def check(iso, efi):
                         return reply
 
                     command()
-                    for phase, marker in (("settings", "151e22"), ("launcher", "0f181c")):
+                    for phase, marker in (("settings", "151e22"), ("launcher", "0f181c"),
+                                          ("files", "141e22")):
                         end = time.monotonic() + (240 if phase == "settings" else 45)
                         shot = shots / f"{name}-{phase}.ppm"
                         while time.monotonic() < end and vm.poll() is None:
@@ -64,6 +65,10 @@ def check(iso, efi):
                             raise RuntimeError(f"No {phase} in {name}")
                         if phase == "settings":
                             command("sendkey alt-spc")
+                        elif phase == "launcher":
+                            command("sendkey esc")
+                            time.sleep(.8)
+                            command("sendkey alt-f")
             finally:
                 vm.terminate()
                 try:

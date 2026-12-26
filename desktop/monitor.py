@@ -1,5 +1,4 @@
 """Small Linux process and session monitor. Only samples while open."""
-import os
 from pathlib import Path
 import shutil
 from PyQt5.QtCore import QThread, QTimer, Qt, pyqtSignal

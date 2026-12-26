@@ -48,3 +48,6 @@ QListWidget::item:selected, QTableWidget::item:selected {color:ACCENT;background
 QMenu {background:#19262b;border:1px solid #35474c;padding:5px}
 QMenu::item {padding:6px 12px}
 QMenu::item:selected {background:#2c4542}
+QTabWidget::pane {border:1px solid #29363b}
+QTabBar::tab {background:#121c20;padding:9px 14px;border:0;margin-right:2px}
+QTabBar::tab:selected {background:#243439;color:ACCENT;border-bottom:2px solid ACCENT}

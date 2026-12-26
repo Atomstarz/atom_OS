@@ -1,0 +1,349 @@
+"""Atom Files. All mutations are explicit, with no overwrite or permanent delete."""
+import os
+from pathlib import Path
+import stat
+
+from gi.repository import Gio, GLib
+from PyQt5.QtCore import QDir, QMimeData, QProcess, QThread, QUrl, Qt, pyqtSignal
+from PyQt5.QtGui import QDesktopServices, QKeySequence
+from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
+                             QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
+                             QTabWidget, QTreeView, QVBoxLayout, QWidget)
+
+FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS
+
+
+def child(parent, name):
+    if not name.strip() or name in (".", "..") or "/" in name or "\0" in name:
+        raise ValueError("Укажи одно имя без пути.")
+    dest = parent / name
+    if os.path.lexists(dest):
+        raise FileExistsError(f"Имя «{name}» уже занято.")
+    return dest
+
+
+def gio(path):
+    return Gio.File.new_for_path(os.fspath(path))
+
+
+def rename(source, dest):
+    # No OVERWRITE and no copy+remove fallback across device boundaries.
+    gio(source).move(gio(dest), FLAGS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE, None, None, None)
+
+
+def copy_entry(source, dest):
+    mode = source.lstat().st_mode
+    if stat.S_ISDIR(mode):
+        dest.mkdir(mode=0o700)
+        for path in source.iterdir():
+            copy_entry(path, dest / path.name)
+    elif stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+        gio(source).copy(gio(dest), FLAGS, None, None, None)
+    else:
+        raise ValueError(f"Специальный файл пропущен: {source.name}")
+
+
+def transfer(paths, folder, move=False):
+    targets = []
+    for src in paths:
+        if not src.is_absolute() or not src.name:
+            raise ValueError("Нужен абсолютный путь к файлу или папке")
+        target = child(folder, src.name)
+        if target in targets:
+            raise FileExistsError("Среди выбранных файлов есть одинаковые имена.")
+        if not src.is_symlink() and src.is_dir() and folder.resolve().is_relative_to(src.resolve()):
+            raise ValueError("Нельзя поместить папку внутрь себя.")
+        targets.append(target)
+    for src, dst in zip(paths, targets):
+        (rename if move else copy_entry)(src, dst)
+
+
+def trash(paths):
+    for path in paths:
+        # If trash is not available on the mount, fail without unlinking.
+        if not gio(path).trash(None):
+            raise OSError("Корзина недоступна")
+
+
+class Operation(QThread):
+    def __init__(self, func, parent):
+        super().__init__(parent)
+        self.func = func
+        self.error = ""
+
+    def run(self):
+        try:
+            self.func()
+        except (OSError, ValueError, GLib.Error, RecursionError) as err:
+            self.error = str(err)
+
+
+class Browser(QWidget):
+    changed = pyqtSignal()
+
+    def __init__(self, folder):
+        super().__init__()
+        self.stack = []
+        self.current = None
+        self.model = QFileSystemModel(self)
+        self.model.setReadOnly(True)
+        self.model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot)
+        self.view = QTreeView()
+        self.view.setModel(self.model)
+        self.view.setRootIsDecorated(False)
+        self.view.setItemsExpandable(False)
+        self.view.setColumnWidth(0, 330)
+        self.view.setSelectionMode(QTreeView.ExtendedSelection)
+        self.view.setSortingEnabled(True)
+        self.view.sortByColumn(0, Qt.AscendingOrder)
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.view)
+        self.go(folder)
+
+    def go(self, path, remember=True):
+        if not path.is_dir() or not os.access(path, os.R_OK | os.X_OK):
+            raise OSError(f"Папка недоступна: {path}")
+        if remember and self.current and self.current != path:
+            self.stack.append(self.current)
+        self.current = path
+        self.view.setRootIndex(self.model.setRootPath(os.fspath(path)))
+        self.view.clearSelection()
+        self.changed.emit()
+
+
+class Files(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("root")
+        self.setWindowTitle("atom   /   Файлы")
+        self.resize(864, 530)
+        self.job = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 12)
+        top = QHBoxLayout()
+        self.path = QLineEdit()
+        self.path.setAccessibleName("Текущая папка")
+        self.path.returnPressed.connect(self.navigate)
+        self.tabs = QTabWidget()
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self.refresh)
+        self.note = QLabel()
+        self.note.setObjectName("dim")
+        self.note.setTextFormat(Qt.PlainText)
+        self.note.setWordWrap(True)
+        self.actions = [
+            ("Открыть", "Return", self.open_selection),
+            ("Новая папка", "Ctrl+Shift+N", lambda: self.create(True)),
+            ("Новый файл", "Ctrl+N", lambda: self.create(False)),
+            ("Переименовать", "F2", self.rename),
+            ("Копировать", "Ctrl+C", lambda: self.copy(False)),
+            ("Вырезать", "Ctrl+X", lambda: self.copy(True)),
+            ("Вставить", "Ctrl+V", self.paste),
+            ("В корзину", "Delete", self.trash),
+            ("Скрытые файлы", "Ctrl+H", self.hidden),
+            ("Открыть терминал здесь", "F4", self.terminal),
+        ]
+        for label, fn, hint in [("←", self.back, "Назад   Alt+←"),
+                                ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
+                                ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
+            top.addWidget(self.button(label, fn, hint))
+        top.addWidget(self.path, 1)
+        top.addWidget(self.button("+", self.new_tab, "Новая вкладка   Ctrl+T"))
+        top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
+        layout.addLayout(top)
+        layout.addWidget(self.tabs)
+        layout.addWidget(self.note)
+        self.new_tab()
+        for key, fn in [("Ctrl+L", self.location), ("Alt+Up", lambda: self.go(self.current.parent)),
+                        ("Alt+Left", self.back), ("Ctrl+T", self.new_tab),
+                        ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
+            QShortcut(QKeySequence(key), self, activated=fn)
+
+    @staticmethod
+    def button(label, fn, hint):
+        b = QPushButton(label)
+        b.setToolTip(hint)
+        b.clicked.connect(lambda: fn())
+        return b
+
+    @property
+    def page(self):
+        return self.tabs.currentWidget()
+
+    @property
+    def model(self):
+        return self.page.model
+
+    @property
+    def current(self):
+        return self.page.current
+
+    def new_tab(self):
+        tab = Browser(self.current if self.page else Path.home())
+        tab.changed.connect(self.refresh)
+        tab.view.doubleClicked.connect(self.enter)
+        tab.view.customContextMenuRequested.connect(lambda _: self.menu())
+        for _, seq, fn in self.actions:
+            hotkey = QShortcut(QKeySequence(seq), tab.view, activated=fn)
+            hotkey.setContext(Qt.WidgetWithChildrenShortcut)
+        self.tabs.setCurrentIndex(self.tabs.addTab(tab, tab.current.name or "/"))
+        tab.view.setFocus()
+
+    def close_tab(self, n):
+        if self.tabs.count() == 1:
+            self.close()
+            return
+        tab = self.tabs.widget(n)
+        self.tabs.removeTab(n)
+        tab.deleteLater()
+
+    def refresh(self):
+        if self.page is None:
+            return
+        self.path.setText(str(self.current))
+        self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
+        self.note.setText("Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые файлы")
+
+    def location(self):
+        self.path.setFocus()
+        self.path.selectAll()
+
+    def navigate(self):
+        try:
+            dest = Path(self.path.text()).expanduser()
+            self.go(Path(os.path.abspath(self.current / dest)))
+        except RuntimeError as err:
+            self.note.setText(str(err))
+
+    def go(self, path):
+        try:
+            self.page.go(path)
+            self.page.view.setFocus()
+        except OSError as err:
+            self.note.setText(str(err))
+
+    def back(self):
+        if self.page.stack:
+            try:
+                self.page.go(self.page.stack.pop(), False)
+            except OSError as err:
+                self.note.setText(str(err))
+
+    def hidden(self):
+        self.model.setFilter(self.model.filter() ^ QDir.Hidden)
+
+    def selected(self):
+        return [Path(self.model.filePath(index)) for index in self.page.view.selectionModel().selectedRows(0)]
+
+    def menu(self):
+        from PyQt5.QtGui import QCursor
+        menu = QMenu(self)
+        count = len(self.selected())
+        for label, key, fn in self.actions:
+            action = menu.addAction(label+"\t"+key)
+            action.triggered.connect(lambda _, callback=fn: callback())
+            if key in ("Return", "F2"):
+                action.setEnabled(count == 1)
+            elif key in ("Delete", "Ctrl+C", "Ctrl+X"):
+                action.setEnabled(count > 0)
+        menu.exec_(QCursor.pos())
+        menu.deleteLater()
+
+    def enter(self, index):
+        self.open_path(Path(self.model.filePath(index)))
+
+    def open_selection(self):
+        entries = self.selected()
+        if len(entries) == 1:
+            self.open_path(entries[0])
+
+    def open_path(self, path):
+        if path.is_dir():
+            self.go(path)
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.note.setText("Не удалось открыть файл в приложении по умолчанию")
+
+    def create(self, folder):
+        title = "Новая папка" if folder else "Новый файл"
+        name, ok = QInputDialog.getText(self, title, "Имя")
+        if ok:
+            try:
+                target = child(self.current, name)
+                target.mkdir() if folder else target.touch(exist_ok=False)
+                self.note.setText("Создано · " + name)
+            except (OSError, ValueError) as err:
+                self.note.setText(str(err))
+
+    def rename(self):
+        entries = self.selected()
+        if len(entries) != 1:
+            return
+        src = entries[0]
+        name, ok = QInputDialog.getText(self, "Переименовать", "Новое имя", text=src.name)
+        if ok and name != src.name:
+            try:
+                rename(src, child(self.current, name))
+                self.note.setText("Новое имя · " + name)
+            except (ValueError, OSError, GLib.Error) as err:
+                self.note.setText(str(err))
+
+    def copy(self, cut):
+        paths = self.selected()
+        if paths:
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+            if cut:
+                mime.setData("application/x-atom-cut", b"1")
+            QApplication.clipboard().setMimeData(mime)
+            self.note.setText(("К перемещению" if cut else "К копированию") + f" · {len(paths)}")
+
+    def paste(self):
+        data = QApplication.clipboard().mimeData()
+        if not data or not data.hasUrls():
+            self.note.setText("В буфере обмена нет файлов")
+            return
+        paths = [Path(url.toLocalFile()) for url in data.urls() if url.isLocalFile()]
+        if not paths or len(paths) != len(data.urls()):
+            self.note.setText("Поддерживаются только локальные файлы")
+            return
+        move = data.hasFormat("application/x-atom-cut")
+        folder = self.current
+        if move and QMessageBox.question(self, "Переместить", f"Переместить {len(paths)} в {folder}?",
+                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.run(lambda: transfer(paths, folder, move))
+
+    def trash(self):
+        paths = self.selected()
+        if paths and QMessageBox.question(self, "Корзина", f"Переместить в корзину объектов: {len(paths)}?",
+                                          QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.run(lambda: trash(paths))
+
+    def terminal(self):
+        if not QProcess.startDetached("foot", ["--working-directory="+str(self.current)]):
+            self.note.setText("Не найден терминал foot")
+
+    def run(self, fn):
+        if self.job:
+            return
+        self.job = Operation(fn, self)
+        self.job.finished.connect(self.finished)
+        self.note.setText("Операция выполняется…")
+        self.setEnabled(False)
+        self.job.start()
+
+    def finished(self):
+        self.setEnabled(True)
+        self.note.setText(self.job.error or "Готово")
+        self.job.deleteLater()
+        self.job = None
+
+    def closeEvent(self, event):
+        if self.job:
+            event.ignore()
+        else:
+            event.accept()

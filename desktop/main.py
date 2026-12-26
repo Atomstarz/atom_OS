@@ -5,15 +5,16 @@ from pathlib import Path
 import platform
 import sys
 
-from PyQt5.QtCore import Qt, QDir, QSize, QFileSystemWatcher, QTimer, QThread
+from PyQt5.QtCore import Qt, QSize, QFileSystemWatcher, QTimer, QThread, QProcess, QTranslator, QLibraryInfo
 from PyQt5.QtGui import QIcon, QPixmap, QPainter
 from PyQt5.QtSvg import QSvgRenderer
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileSystemModel,
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox,
                              QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-                             QScrollArea, QSlider, QStackedWidget, QTreeView,
+                             QScrollArea, QSlider, QStackedWidget,
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
 from scene import Playground
+from files import Files
 from wallpaper import wallpaper
 
 HERE = Path(__file__).resolve().parent
@@ -216,6 +217,15 @@ class Center(QWidget):
     def windows(self, box):
         box.addWidget(text("Управление окнами", "h1"))
         box.addWidget(text("Попробуй разные раскладки прямо здесь. Перетаскивай окна мышью.", "dim", True))
+        if prefs.runtime():
+            box.addLayout(line(
+                button("Приложения   Alt + Space", lambda: self.start_tool("launcher")),
+                button("Файлы", lambda: self.start_tool("files")),
+                button("Терминал", lambda: self.start_tool("foot")),
+                None,
+            ))
+            if Path("/etc/atom-live").exists():
+                box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
         self.demo = Playground(self.cfg)
         self.demo.setMinimumHeight(215)
         box.addWidget(self.demo)
@@ -239,6 +249,11 @@ class Center(QWidget):
         inside.addWidget(self.slider)
         inside.addWidget(text("Меньше отступы — больше места для приложений в сетке.", "dim", True))
         box.addWidget(frame)
+
+    def start_tool(self, name):
+        exe, args = ("foot", []) if name == "foot" else (str(HERE/"atom-ui"), [name])
+        if not QProcess.startDetached(exe, args):
+            self.message.setText("Ошибка запуска · " + name)
 
     def appearance(self, box):
         box.addWidget(text("Оформление", "h1"))
@@ -298,6 +313,13 @@ class Center(QWidget):
                              ("Запуск", {"login": "Рабочий стол Atom", "nested": "Вложенный сеанс"}.get(os.getenv("ATOM_KIND"), "Обычное приложение"))):
             content.addLayout(line(text(title), None, text(value, "value", True)))
         box.addWidget(frame)
+        box.addLayout(line(
+            button("Монитор системы", lambda: self.start_tool("monitor")),
+            button("Диагностика", self.diagnose), None))
+        self.report = text("", "dim", True)
+        self.report.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.report.hide()
+        box.addWidget(self.report)
         box.addWidget(text("Профиль пользователя", "label"))
         path = text(str(prefs.profile_path()), "value", True)
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -306,6 +328,21 @@ class Center(QWidget):
                            "Переключай окна через Alt + Tab. Настройки Atom не меняют раскладку KDE.", "dim", True))
         box.addWidget(text("Alt + перетаскивание левой кнопкой мыши перемещает плавающие окна. "
                            "Правая кнопка меняет их размер.", "dim", True))
+
+    def diagnose(self):
+        if getattr(self, "doctor", None) and self.doctor.state() != QProcess.NotRunning:
+            return
+        self.report.show()
+        self.report.setText("Проверка…")
+        self.doctor = QProcess(self)
+        self.doctor.setProcessChannelMode(QProcess.MergedChannels)
+        self.doctor.finished.connect(self.diagnosed)
+        self.doctor.start(sys.executable, [str(HERE/"maintenance.py"), "doctor"])
+
+    def diagnosed(self):
+        self.report.setText(bytes(self.doctor.readAllStandardOutput()).decode(errors="replace").strip())
+        self.doctor.deleteLater()
+        self.doctor = None
 
     def key(self, action, letter):
         keys = self.cfg["keys"]
@@ -422,51 +459,6 @@ class Center(QWidget):
         event.accept()
 
 
-class Files(QWidget):
-    """Read-only navigator, with no shell or file execution."""
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("root")
-        self.setWindowTitle("atom   /   Файлы")
-        self.resize(700, 460)
-        layout = QVBoxLayout(self)
-        self.path = text("", "hint", True)
-        self.path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addLayout(line(button("↑", lambda: self.go(self.current.parent)),
-                              button("Домой", lambda: self.go(Path.home())), self.path, None))
-        self.model = QFileSystemModel(self)
-        self.model.setReadOnly(True)
-        self.model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot)
-        view = self.view = QTreeView()
-        view.setModel(self.model)
-        view.setRootIsDecorated(False)
-        view.setItemsExpandable(False)
-        view.setColumnWidth(0, 285)
-        view.setSortingEnabled(True)
-        view.sortByColumn(0, Qt.AscendingOrder)
-        view.doubleClicked.connect(self.enter)
-        layout.addWidget(view)
-        self.note = text("Только просмотр   ·   Открой папку двойным нажатием", "dim")
-        layout.addWidget(self.note)
-        self.go(Path.home())
-
-    def enter(self, index):
-        path = Path(self.model.filePath(index))
-        if path.is_dir():
-            self.go(path)
-        else:
-            self.note.setText(f"{path.name}    ·    {self.model.size(index)} байт")
-
-    def go(self, path):
-        if not os.access(path, os.R_OK | os.X_OK):
-            self.note.setText("Нет доступа к этой папке")
-            return
-        self.current = path
-        self.path.setText(str(path))
-        self.view.setRootIndex(self.model.setRootPath(str(path)))
-        self.note.setText("Только просмотр   ·   Открой папку двойным нажатием")
-
-
 def main(argv):
     action = argv[0] if argv else "settings"
     if action not in ("settings", "files", "launcher", "windows", "logout", "monitor"):
@@ -475,6 +467,11 @@ def main(argv):
         cfg = prefs.load()
         app = QApplication(["atom-" + action])
         app.setStyle("Fusion")
+        if not QIcon.themeName():
+            QIcon.setThemeName("Adwaita")
+        qt_ru = QTranslator(app)
+        if qt_ru.load("qtbase_ru", QLibraryInfo.location(QLibraryInfo.TranslationsPath)):
+            app.installTranslator(qt_ru)
         app.setDesktopFileName("atom-" + action)
         app.setApplicationName("atom-" + action)
         app.setWindowIcon(QIcon(str(HERE / "atom.svg")))

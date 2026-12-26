@@ -113,6 +113,7 @@ class Launcher(QWidget):
             self.entries = list(programs())
         self.refresh("")
         self.view.itemClicked.connect(self.activate)
+        self.view.itemActivated.connect(self.activate)
         self.search.textChanged.connect(self.refresh)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.close)
         QShortcut(QKeySequence(Qt.Key_Return), self, activated=lambda: self.activate(self.view.currentItem()))
@@ -139,8 +140,9 @@ class Launcher(QWidget):
                           else "Ничего не найдено")
 
     def activate(self, item):
-        if not item:
+        if not item or getattr(self, "launching", False):
             return
+        self.launching = True
         target = self.results[self.view.row(item)][3]
         try:
             if isinstance(target, int):
@@ -152,6 +154,7 @@ class Launcher(QWidget):
             elif not target.launch([], None):
                 raise OSError("Приложение отклонило запуск")
         except (OSError, ValueError, GLib.Error) as err:
+            self.launching = False
             self.note.setText(str(err))
         else:
             self.close()

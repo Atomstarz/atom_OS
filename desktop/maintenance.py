@@ -25,6 +25,11 @@ def doctor():
               "пакет qtwayland5")
     except ImportError as err:
         check("Qt и SVG", False, f"{err}. Пакеты python3-pyqt5 и python3-pyqt5.qtsvg")
+    try:
+        from gi.repository import Gio
+        check("Приложения и файловые операции", hasattr(Gio, "DesktopAppInfo"))
+    except ImportError:
+        check("Приложения и файловые операции", False, "пакеты python3-gi и gir1.2-glib-2.0")
     packages = {"cargo": "cargo", "rustc": "rustc", "cc": "gcc libc6-dev", "sway": "sway",
                 "swaybar": "sway", "swaybg": "swaybg", "foot": "foot",
                 "dbus-run-session": "dbus-daemon"}

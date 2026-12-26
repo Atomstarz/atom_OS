@@ -73,3 +73,9 @@ class Protocol(unittest.TestCase):
         self.wm.request = Mock(return_value=[{"success": True}])
         self.wm.apply({"mode": 2, "gap": 12}, False)
         self.assertEqual(self.wm.request.call_count, 2)
+
+    def test_xwayland_and_transient_tools(self):
+        tree = {"nodes": [{"window": 441, "id": 8}, {"app_id": "atom-logout", "id": 10}]}
+        self.assertEqual(list(layout_commands(tree, 0)),
+                         ["[con_id=8] floating enable", "[con_id=10] floating enable"])
+        self.assertEqual(list(layout_commands(tree, 1)), ["[con_id=10] floating enable"])

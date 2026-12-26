@@ -6,6 +6,7 @@ case "${1:-settings}" in
   settings|files|launcher|monitor|windows|logout) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
   bench) shift; exec /usr/bin/python3 "$root/desktop/bench.py" "$@" ;;
   doctor|restore) exec /usr/bin/python3 "$root/desktop/maintenance.py" "$@" ;;
+  package) exec "$root/packaging/build-deb" ;;
   session)
     for util in cargo rustc sway swaybar swaybg foot dbus-run-session; do
       command -v "$util" >/dev/null || { echo "Не найден $util. Запусти ./atom doctor." >&2; exit 1; }
@@ -17,5 +18,5 @@ case "${1:-settings}" in
     cd "$root"
     QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests -v
     cargo test --offline --locked ;;
-  *) echo "Использование: ./atom [settings|files|launcher|monitor|session|doctor|bench|restore|test]" >&2; exit 2 ;;
+  *) echo "Использование: ./atom [settings|files|launcher|monitor|session|package|doctor|bench|restore|test]" >&2; exit 2 ;;
 esac
