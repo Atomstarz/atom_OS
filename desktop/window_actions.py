@@ -7,7 +7,7 @@ import sway_ipc
 
 WORKSPACES = tuple(f"workspace-{i}" for i in range(1, prefs.MAX_DESKS + 1))
 ACTIONS = WORKSPACES + ("pin", "minimize", "maximize", "unhide", "close", "left", "right", "center", "float", "focus")
-POPUPS = {"atom-launcher", "atom-windows", "atom-logout"}
+POPUPS = {"atom-launcher", "atom-windows", "atom-logout", "atom-controls"}
 
 
 def leaves(node, workspace=None, floating=False):

@@ -105,6 +105,29 @@ def check(iso, efi):
                         else:
                             raise RuntimeError(f"Workspace step failed: {phase} in {name}")
 
+                    # Open the control center from the actual launcher without
+                    # assigning an extra default shortcut or touching hardware.
+                    command("sendkey alt-spc")
+                    for phase, marker in (("search", "0f181c"), ("controls", "162125")):
+                        shot = shots / f"{name}-{phase}.ppm"
+                        end = time.monotonic() + 40
+                        while time.monotonic() < end and vm.poll() is None:
+                            time.sleep(2)
+                            command(f"screendump {shot}")
+                            pixels = shot.read_bytes().count(bytes.fromhex(marker))
+                            print(name, phase, pixels, flush=True)
+                            if pixels > 5000:
+                                break
+                        else:
+                            raise RuntimeError(f"No {phase} in {name}")
+                        if phase == "search":
+                            for letter in "controls":
+                                command("sendkey " + letter)
+                                time.sleep(.25)
+                            command("sendkey ret")
+                    command("sendkey esc")
+                    time.sleep(1)
+
                     # Exercise the unprivileged Live user's normal shutdown path.
                     # Only the VM receives these keys. Cancel has initial focus.
                     command("sendkey alt-shift-esc")

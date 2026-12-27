@@ -76,7 +76,7 @@ def layout_commands(tree, mode):
         con = node.get("id")
         if (app_id or node.get("window")) and type(con) is int and con > 0:
             target = (mode == 0 or (mode == 2 and app_id == "atom-settings")
-                      or app_id in ("atom-launcher", "atom-windows", "atom-logout"))
+                      or app_id in ("atom-launcher", "atom-windows", "atom-logout", "atom-controls"))
             if target != floating:
                 yield f"[con_id={con}] floating " + ("enable" if target else "disable")
         for key in ("floating_nodes", "nodes"):

@@ -1,5 +1,6 @@
 QWidget { color:#e2ebea; font-family:"Noto Sans"; font-size:13px; }
 QWidget#root, QMainWindow, QDialog, QMessageBox {background:#151e22}
+QWidget#devicesPane {background:#162125}
 QFrame#rail {background:#10181c;border-right:1px solid #29363b}
 QFrame#box {background:#1c272c;border:1px solid #2a383d;border-radius:11px}
 QLabel#brand {font-size:26px;font-weight:600;letter-spacing:-1px;color:ACCENT}

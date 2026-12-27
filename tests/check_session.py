@@ -1,6 +1,7 @@
 """Inspect a disposable nested compositor by its config path, never the outer one."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import time
@@ -131,9 +132,26 @@ def exercise_desks(tiled):
         print("Workspace controls OK, tiled =", tiled, flush=True)
 
 
+def check_notifications():
+    marker = runtime / "notification-check"
+    script = Path(__file__).with_name("check_notifications.py").resolve()
+    with sway_ipc.session(runtime) as wm:
+        wm.command("exec /usr/bin/python3 " + shlex.quote(str(script)))
+    end = time.monotonic() + 14
+    while not marker.exists() or not marker.stat().st_size:
+        if time.monotonic() >= end:
+            raise RuntimeError("Timed out checking the private notification service")
+        time.sleep(.1)
+    result = marker.read_text()
+    if result != "ok":
+        raise RuntimeError(result)
+    print("Mako quiet mode, urgency, dismissal and history OK", flush=True)
+
+
 find_socket()
 subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
+check_notifications()
 if profile.temporary_profile() != (os.getenv("ATOM_TEST_DAMAGED") == "1"):
     raise RuntimeError("Incorrect profile selected at startup")
 # Test custom bindings with a running Sway compositor, not only the parser.
@@ -174,7 +192,7 @@ if (runtime / "power").read_text() != "2" or "exec atom-ui settings" in (runtime
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
 wait_windows(expected, expected)
-for action in ("launcher", "windows", "monitor", "logout"):
+for action in ("launcher", "windows", "monitor", "controls", "logout"):
     with sway_ipc.session(runtime) as wm:
         wm.command(f"exec atom-ui {action}")
     wait_windows({"atom-" + action})

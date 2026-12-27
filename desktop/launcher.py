@@ -22,6 +22,8 @@ BUILTINS = (
     ("Окна", "windows переключить столы", "preferences-system-windows", ("atom-ui", "windows")),
     ("Звук", "audio volume микрофон", "audio-volume-high", ("pavucontrol",)),
     ("Сеть и Wi-Fi", "network интернет", "network-wireless", ("foot", "nmtui")),
+    ("Центр управления", "controls громкость звук микрофон яркость wi-fi сеть bluetooth уведомления",
+     "preferences-system", ("atom-ui", "controls")),
     ("Последнее уведомление", "mako история", "dialog-information", ("makoctl", "restore")),
     ("Заблокировать экран", "lock", "system-lock-screen", ("swaylock", "-c", "10191d")),
     ("Выход из Atom", "logout", "system-log-out", ("atom-ui", "logout")),

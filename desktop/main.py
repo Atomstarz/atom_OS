@@ -131,7 +131,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.6.0", "caption")
+        self.version = text("  ATOM   /   0.7.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -415,7 +415,7 @@ class Center(QWidget):
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.6.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.7.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -436,6 +436,7 @@ class Center(QWidget):
         content.addWidget(text("Сними галочку, чтобы запускать рабочий стол без дополнительного окна. "
                                "Настройки всегда доступны по щелчку на часы.", "dim", True))
         box.addWidget(frame)
+        box.addWidget(button("Центр управления", lambda: self.start_tool("controls")))
         box.addLayout(line(
             button("Монитор системы", lambda: self.start_tool("monitor")),
             button("Диагностика", self.diagnose), None))
@@ -643,7 +644,7 @@ def main(argv):
     setup = action == "setup"
     if setup:
         action = "settings"
-    if action not in ("settings", "files", "launcher", "windows", "logout", "monitor"):
+    if action not in ("settings", "controls", "files", "launcher", "windows", "logout", "monitor"):
         return 2
     try:
         cfg = prefs.load()
@@ -661,6 +662,9 @@ def main(argv):
         if action in ("launcher", "windows", "logout"):
             from launcher import Launcher, ExitDialog
             window = ExitDialog() if action == "logout" else Launcher(action == "windows", cfg)
+        elif action == "controls":
+            from controls import Controls
+            window = Controls()
         elif action == "monitor":
             from monitor import Monitor
             window = Monitor()
@@ -672,7 +676,7 @@ def main(argv):
             window = Center(cfg, setup=bool(setup or first))
         if prefs.runtime():
             from titlebar import TitleBar
-            window.layout().setMenuBar(TitleBar(window, action in ("launcher", "windows", "logout")))
+            window.layout().setMenuBar(TitleBar(window, action in ("launcher", "windows", "logout", "controls")))
         window.show()
         return app.exec_()
     except (OSError, ValueError) as err:

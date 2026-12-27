@@ -126,7 +126,7 @@ fn click_action(line: &str) -> Option<&'static str> {
     if button.split([',', '}']).next()?.trim() != "1" {
         return None;
     }
-    ["launcher", "settings", "files", "monitor", "cycle", "logout", "windows",
+    ["launcher", "settings", "files", "controls", "monitor", "cycle", "logout", "windows",
      "minimize", "maximize", "close"]
         .into_iter().find(|action| *action == name)
 }
@@ -241,6 +241,7 @@ fn status() -> Result<()> {
             block("launcher", "atom  ▾", mint),
             block("files", "Файлы", normal),
             block("windows", "Окна", normal),
+            block("controls", "Центр", mint),
             block("cycle", mode.trim(), mint),
             block("monitor", &format!("CPU {cpu}   {mem}"), if pressure { "#ff998c" } else { normal }),
         ];
@@ -283,6 +284,7 @@ mod tests {
     fn restrict_bar_commands() {
         assert_eq!(click_action(r#",{"name": "files","button":1}"#), Some("files"));
         assert_eq!(click_action(r#"{"name":"other"}"#), None);
+        assert_eq!(click_action(r#"{"name":"controls","button":1}"#), Some("controls"));
         assert_eq!(click_action("["), None);
     }
     #[test]
