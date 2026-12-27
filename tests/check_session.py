@@ -8,6 +8,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 import atom_profile as profile
 import sway_ipc
+import processes
 import window_actions as actions
 
 runtime = Path(os.environ["ATOM_RUNTIME"])
@@ -70,7 +71,8 @@ def exercise_controls(tiled):
         node, space, _ = file_window(wm, bool)
         number = node["id"]
         original = actions.rect(node)
-        x, y, width, height = actions.rect(space)
+        x, _, width, _ = actions.rect(space)
+
         def run(action):
             actions.apply(wm, runtime, action, number=number)
 
@@ -124,7 +126,7 @@ cfg = profile.load()
 if (runtime / "scene1.png").exists():
     raise RuntimeError("Unused wallpaper generated on startup")
 profile.save(dict(cfg, scene=1, gap=19, power=2, welcome=False), cfg)
-if (runtime / "power").read_text() != "2" or "exec atom-ui settings\n" in (runtime / "sway.conf").read_text().split("exec atom-services")[-1]:
+if (runtime / "power").read_text() != "2" or "exec atom-ui settings" in (runtime / "sway.conf").read_text().splitlines():
     raise RuntimeError("Failed to apply power and startup preferences")
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
@@ -137,7 +139,17 @@ for action in ("launcher", "windows", "monitor", "logout"):
         wm.command(f'[app_id="^atom-{action}$"] kill')
 with sway_ipc.session(runtime) as wm:
     node, _, _ = file_window(wm, bool)
-    actions.apply(wm, runtime, "close", number=node["id"])
+    pid = node["pid"]
+    stat = processes.proc_stat(Path("/proc")/str(pid))
+    targets = processes.clients(pid, stat.start)
+    if targets != (node["id"],):
+        raise RuntimeError("The monitor targeted a different window")
+    if stat.nice < 10:
+        processes.change(pid, stat.start, targets, lower=True)
+        if os.getpriority(os.PRIO_PROCESS, pid) != 10:
+            raise RuntimeError("The monitor did not lower the test client's priority")
+        print("Client priority OK", flush=True)
+    processes.change(pid, stat.start, targets, lower=False)
     file_window(wm, lambda item: not item)
 wait_windows({"atom-settings", "foot"})
 print("Targeted close OK", flush=True)

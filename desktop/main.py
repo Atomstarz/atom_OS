@@ -440,7 +440,7 @@ class Center(QWidget):
         self.counter.setText(f"{self.cfg['gap']} px")
         self.slider.setEnabled(mode != 0)
         if self.demo.last_mode != mode:
-            self.demo.content = [0, 1, 2]
+            self.demo.reset_windows()
             self.demo.last_mode = mode
         self.demo.update()
         if getattr(self, "scene", None) != self.cfg["scene"]:

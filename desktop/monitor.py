@@ -18,8 +18,46 @@ def kib(data):
     return result
 
 
+def batteries(root=Path("/sys/class/power_supply")):
+    # Drivers may expose either power in µW or current and voltage in µA and µV.
+    def read(field):
+        try:
+            return (battery/field).read_text().strip()
+        except OSError:
+            return ""
+
+    def number(field):
+        try:
+            return abs(int(read(field)))
+        except ValueError:
+            return 0
+
+    try:
+        supplies = sorted(root.iterdir())
+    except OSError:
+        return
+    for battery in supplies:
+        if read("type") != "Battery" or read("scope") == "Device" or read("present") == "0":
+            continue
+        status = read("status")
+        capacity = read("capacity")
+        if not capacity.isdecimal() or int(capacity) > 100:
+            continue
+        label = f"{battery.name}   {capacity}%"
+        if status == "Discharging":
+            power = number("power_now") / 1e6
+            if not power:
+                power = number("current_now") * number("voltage_now") / 1e12
+            label += f"   ·   Разряд {power:.1f} Вт" if power else "   ·   Разряд"
+        elif status == "Charging":
+            label += "   ·   Зарядка"
+        yield label
+
+
 def snapshot(proc=Path("/proc"), details=False):
     mem = kib((proc/"meminfo").read_text())
+    if details:
+        mem["batteries"] = "      ".join(batteries())
     rows = []
     for path in proc.iterdir():
         if not path.name.isdecimal():
@@ -71,6 +109,7 @@ class Monitor(QWidget):
         box.addLayout(top)
         self.summary = QLabel("Чтение показателей…")
         self.summary.setObjectName("hint")
+        self.summary.setTextFormat(Qt.PlainText)
         self.summary.setWordWrap(True)
         box.addWidget(self.summary)
         self.search = QLineEdit()
@@ -143,9 +182,11 @@ class Monitor(QWidget):
         total = mem.get("MemTotal", 0)
         used = total - mem.get("MemAvailable", 0)
         swap = mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)
+        battery = mem.get("batteries", "")
         self.summary.setText(f"RAM   {used/2**20:.1f} / {total/2**20:.1f} ГиБ     ·     "
                              f"Доступно   {(total-used)/2**20:.1f} ГиБ     ·     "
-                             f"Swap   {swap/2**20:.1f} ГиБ     ·     Диск свободен   {disk.free/2**30:.1f} ГиБ")
+                             f"Swap   {swap/2**20:.1f} ГиБ     ·     Диск свободен   {disk.free/2**30:.1f} ГиБ"
+                             + ("\n" + battery if battery else ""))
         self.render()
 
     def render(self):

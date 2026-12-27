@@ -218,6 +218,10 @@ class Files(QWidget):
         bottom.addWidget(self.note, 1)
         self.stop = self.button("Отменить", self.cancel_copy, "Прервать копирование   Esc")
         self.stop.hide()
+        self.stay = self.button("Оставить открытым", self.keep_open,
+                                "Окно закроется после успешного завершения операции")
+        self.stay.hide()
+        bottom.addWidget(self.stay)
         bottom.addWidget(self.stop)
         layout.addLayout(bottom)
         self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.cancel_copy)
@@ -456,11 +460,21 @@ class Files(QWidget):
             if data and bytes(data.data(CUT)) == self.cut_token:
                 QApplication.clipboard().clear()
         self.cut_token = None
+        close = not self.stay.isHidden() and not self.job.error
+        self.stay.hide()
         self.job.deleteLater()
         self.job = None
+        if close:
+            self.close()
+
+    def keep_open(self):
+        self.stay.hide()
+        self.note.setText("Операция выполняется…")
 
     def closeEvent(self, event):
         if self.job:
+            self.stay.show()
+            self.note.setText("Окно закроется после завершения операции")
             event.ignore()
         else:
             event.accept()

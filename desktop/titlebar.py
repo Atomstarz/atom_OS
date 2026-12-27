@@ -1,7 +1,7 @@
 """Small client controls for Atom apps. Other clients keep their own decorations."""
 import os
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QMenu, QToolTip
+from PyQt5.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QMenu, QToolTip
 from PyQt5.QtGui import QCursor
 
 import window_actions
@@ -26,6 +26,7 @@ class TitleBar(QFrame):
         super().__init__(owner)
         self.setObjectName("titlebar")
         self.popup = popup
+        self.press = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 2, 4, 2)
         layout.setSpacing(2)
@@ -65,11 +66,21 @@ class TitleBar(QFrame):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.press = event.pos()
+        elif event.button() == Qt.RightButton and not self.popup:
+            self.menu()
+
+    def mouseMoveEvent(self, event):
+        if self.press is None or not event.buttons() & Qt.LeftButton:
+            return
+        if (event.pos() - self.press).manhattanLength() >= QApplication.startDragDistance():
+            self.press = None
             handle = self.window().windowHandle()
             if handle:
                 handle.startSystemMove()
-        elif event.button() == Qt.RightButton and not self.popup:
-            self.menu()
+
+    def mouseReleaseEvent(self, event):
+        self.press = None
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton and not self.popup:

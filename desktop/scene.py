@@ -1,7 +1,7 @@
 """One procedural wallpaper renderer for Sway and the layout playground."""
 from PyQt5.QtCore import Qt, QRect, QRectF
 from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import QWidget
+from PyQt5.QtWidgets import QPushButton, QWidget
 
 from wallpaper import wallpaper
 
@@ -18,7 +18,24 @@ class Playground(QWidget):
         self.content = [0, 1, 2]
         self.free = [(0.08, .20), (.52, .35), (.84, .64)]
         self.order = [0, 1, 2]
-        self.setToolTip("Перетащи окно мышью. В тайлинге окна меняются местами.")
+        self.closed = set()
+        self.restore = QPushButton("Вернуть окна", self)
+        self.restore.setGeometry(156, 0, 110, 21)
+        self.restore.setStyleSheet("padding:0; border:0; border-radius:4px; font-size:11px")
+        self.restore.clicked.connect(self.reset_windows)
+        self.restore.hide()
+        self.setToolTip("Миниатюры можно двигать и закрывать. Настоящие окна останутся открыты.")
+
+    def reset_windows(self):
+        self.content = [0, 1, 2]
+        self.closed.clear()
+        self.drag = None
+        self.restore.hide()
+        self.update()
+
+    def visible_order(self):
+        order = self.order if self.cfg["mode"] != 2 else [0, 1, 2]
+        return [i for i in order if i not in self.closed]
 
     def geometry_for(self, n):
         w, h = self.width(), self.height()
@@ -30,18 +47,30 @@ class Playground(QWidget):
             hh = int(h * (.63, .51, .55)[n])
             x, y = self.free[n]
             return QRect(int(x*(w-ww)), 22+int(y*(h-hh-22)), ww, hh)
+        tiled = [i for i in range(2 if mode == 2 else 3) if i not in self.closed]
+        if n not in tiled:
+            return QRect()
+        if len(tiled) == 1:
+            return area
         left = (area.width()-gap)//2
-        if n == 0:
+        slot = tiled.index(n)
+        if slot == 0:
             return QRect(area.x(), area.y(), left, area.height())
         right = area.width()-gap-left
-        size = area.height() if mode == 2 else (area.height()-gap)//2
-        return QRect(area.x()+left+gap, area.y()+(n-1)*(size+gap), right, size)
+        size = area.height() if len(tiled) == 2 else (area.height()-gap)//2
+        return QRect(area.x()+left+gap, area.y()+(slot-1)*(size+gap), right, size)
 
     def mousePressEvent(self, e):
-        order = self.order if self.cfg["mode"] != 2 else [0, 1, 2]
-        for i in reversed(order):
+        if e.button() != Qt.LeftButton:
+            return
+        for i in reversed(self.visible_order()):
             rect = self.geometry_for(i)
             if rect.contains(e.pos()):
+                if QRect(rect.right()-23, rect.y(), 24, 22).contains(e.pos()):
+                    self.closed.add(i)
+                    self.restore.show()
+                    self.update()
+                    return
                 self.drag = i, e.pos() - rect.topLeft()
                 self.order.remove(i)
                 self.order.append(i)
@@ -62,7 +91,7 @@ class Playground(QWidget):
     def mouseReleaseEvent(self, e):
         if self.drag and self.cfg["mode"] == 1:
             i = self.drag[0]
-            for k in range(3):
+            for k in self.visible_order():
                 if self.geometry_for(k).contains(e.pos()):
                     self.content[i], self.content[k] = self.content[k], self.content[i]
                     self.update()
@@ -88,7 +117,7 @@ class Playground(QWidget):
         p.drawText(65, 15, "1    2    3    4")
         p.setPen(QColor("#c7d7d9"))
         p.drawText(self.width()-110, 15, "Предпросмотр")
-        order = self.order if self.cfg["mode"] != 2 else [0, 1, 2]
+        order = self.visible_order()
         for i in order:
             rect = self.geometry_for(i)
             n = self.content[i]

@@ -5,17 +5,20 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
-from PyQt5.QtCore import Qt, QCoreApplication, QEvent
+from PyQt5.QtCore import Qt, QCoreApplication, QEvent, QPoint
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QMessageBox, QPushButton
 from launcher import Launcher
 from main import Center
-from monitor import Monitor
+from monitor import Monitor, batteries
+from files import Files
+from scene import Playground
 from titlebar import TitleBar
 import atom_profile as profile
 import processes
@@ -202,3 +205,47 @@ class Controls(unittest.TestCase):
             rows[0] = (122, "a", 0, 0, stat._replace(start=3000))
             view.update_data(data)
             self.assertFalse(view.end.isEnabled())
+
+    def test_preview_close_and_restore_is_local(self):
+        for mode in (0, 1, 2):
+            demo = self.widget(Playground(dict(profile.defaults(), mode=mode)))
+            demo.resize(650, 214)
+            demo.show()
+            for index in (2, 1, 0):
+                button = demo.geometry_for(index).topRight() + QPoint(-13, 11)
+                QTest.mouseClick(demo, Qt.LeftButton, pos=button)
+                self.assertIn(index, demo.closed)
+            self.assertTrue(demo.restore.isVisible())
+            QTest.mouseClick(demo.restore, Qt.LeftButton)
+            self.assertEqual(demo.visible_order(), [0, 1, 2])
+
+    def test_close_when_file_operation_finishes(self):
+        for stay in (False, True):
+            view = self.widget(Files())
+            view.show()
+            gate = threading.Event()
+            view.run(lambda: gate.wait(2))
+            view.close()
+            try:
+                self.assertTrue(view.stay.isVisible())
+                if stay:
+                    view.stay.click()
+            finally:
+                gate.set()
+                view.job.wait(3000)
+                app.processEvents()
+            self.assertEqual(view.isVisible(), stay)
+
+    def test_battery_power_and_missing_fields(self):
+        bat = self.root / "BAT0"
+        bat.mkdir()
+        for key, value in dict(type="Battery", status="Discharging", capacity="70",
+                               current_now="-2000000", voltage_now="11200000").items():
+            (bat / key).write_text(value)
+        self.assertIn("22.4 Вт", next(batteries(self.root)))
+        (bat / "power_now").write_text("7800000")
+        self.assertIn("7.8 Вт", next(batteries(self.root)))
+        (bat / "status").write_text("Charging")
+        self.assertNotIn("Вт", next(batteries(self.root)))
+        (bat / "scope").write_text("Device")
+        self.assertFalse(list(batteries(self.root)))
