@@ -113,12 +113,13 @@ class Backend(unittest.TestCase):
     def test_upgrade_preserves_existing_bindings_and_file(self):
         cfg = profile.defaults()
         del cfg["keys"]["controls"]
+        del cfg["keys"]["apps"]
         cfg["keys"]["files"] = "Ctrl+Alt+V"
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"profile.json"
             file.write_text(json.dumps(cfg))
             new = profile.read_profile(file)
-            self.assertEqual(new["keys"], dict(cfg["keys"], controls="Off"))
+            self.assertEqual(new["keys"], dict(cfg["keys"], controls="Off", apps="Off"))
             self.assertEqual(profile.binding_preset(new["keys"], "Ctrl+Alt")["controls"], "Off")
             self.assertEqual(json.loads(file.read_text()), cfg)
 

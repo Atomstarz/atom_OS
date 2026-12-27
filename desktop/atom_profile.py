@@ -38,6 +38,7 @@ OPTIONAL = {
     "right": ("Правая половина экрана", "J", "exec atom-ui right"),
     "center": ("Окно по центру", "C", "exec atom-ui center"),
     "pin": ("На всех столах / открепить", "I", "exec atom-ui pin"),
+    "apps": ("Менеджер приложений", "A", "exec atom-ui apps"),
     "controls": ("Центр управления", "V", "exec atom-ui controls"),
 }
 BINDINGS = {**ACTIONS, **OPTIONAL}
@@ -152,9 +153,12 @@ def read_profile(path):
         for field in ("desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
-    if isinstance(keys, dict) and set(keys) == set(BINDINGS) - {"controls"}:
-        # Keep the new shortcut disabled for profiles from 0.6.
-        keys["controls"] = "Off"
+    if isinstance(keys, dict):
+        for missing in ({"controls", "apps"}, {"apps"}):
+            # 0.6 and 0.7 profiles retain their assigned shortcuts.
+            if set(keys) == set(BINDINGS) - missing:
+                keys.update(dict.fromkeys(missing, "Off"))
+                break
     if isinstance(keys, dict) and set(keys) in (set(ACTIONS), set(ACTIONS) - {"launcher", "monitor"}):
         keys.update(dict.fromkeys(OPTIONAL, "Off"))
     if isinstance(keys, dict) and set(keys) == set(BINDINGS) - {"launcher", "monitor"}:
@@ -248,7 +252,7 @@ def config(cfg, directory):
     elif cfg["mode"] == 2:
         lines.append('for_window [app_id="^atom-settings$"] floating enable')
     lines.append('for_window [app_id="^atom-(launcher|windows|logout|controls)$"] floating enable, move position center')
-    lines.append('for_window [app_id="^atom-(settings|files|monitor|launcher|windows|logout|controls)$"] border pixel 2')
+    lines.append('for_window [app_id="^atom-(settings|files|apps|monitor|launcher|windows|logout|controls)$"] border pixel 2')
     lines.extend(["bar {", "    position top", "    height 34",
                   "    status_command atom-session status",
                   "    colors {", "        background #10191d",

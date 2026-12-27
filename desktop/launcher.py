@@ -17,6 +17,8 @@ BUILTINS = (
     ("Терминал", "terminal shell foot консоль", "utilities-terminal", ("foot",)),
     ("Файлы", "files папки", "system-file-manager", ("atom-ui", "files")),
     ("Настройки", "settings клавиши оформление", "preferences-system", ("atom-ui", "settings")),
+    ("Менеджер приложений", "apps packages apt программы магазин пакеты установить удалить обновления",
+     "system-software-install", ("atom-ui", "apps")),
     ("Монитор системы", "monitor процессы память cpu", "utilities-system-monitor", ("atom-ui", "monitor")),
     ("Рабочие столы и управление", "setup настроить управление", "preferences-desktop", ("atom-ui", "setup")),
     ("Окна", "windows переключить столы", "preferences-system-windows", ("atom-ui", "windows")),

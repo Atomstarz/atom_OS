@@ -60,3 +60,7 @@ QPushButton#desk {padding:2px 6px; min-height:32px; border-radius:7px; color:#c7
 QPushButton#desk[current="true"] {border-color:ACCENT; color:ACCENT; background:#243439}
 QPushButton#desk:hover, QPushButton#desk:pressed {background:#354a4e; border-color:ACCENT}
 QLineEdit#deskName {background:#111b20; padding:8px}
+QTableView#packages {background:#111c21;border:1px solid #2a383d;border-radius:8px;outline:0;selection-background-color:#253b3c;selection-color:ACCENT}
+QTableView#packages::item {border:0;padding:0 6px}
+QPushButton#remove:enabled {color:#efb6ac;border-color:#80524f}
+QPushButton#remove:hover:enabled {background:#6f3839;color:#fff4ef}

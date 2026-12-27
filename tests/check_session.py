@@ -192,7 +192,7 @@ if (runtime / "power").read_text() != "2" or "exec atom-ui settings" in (runtime
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
 wait_windows(expected, expected)
-for action in ("launcher", "windows", "monitor", "controls", "logout"):
+for action in ("launcher", "windows", "monitor", "controls", "apps", "logout"):
     with sway_ipc.session(runtime) as wm:
         wm.command(f"exec atom-ui {action}")
     wait_windows({"atom-" + action})
