@@ -2,6 +2,7 @@ name: Atom on Debian 13
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
+  actions: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -14,7 +15,7 @@ jobs:
       - name: Install system packages
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cargo rustc gcc libc6-dev python3-pyqt5 python3-pyqt5.qtsvg qtwayland5 sway swaybg foot dbus-daemon fonts-dejavu-core fonts-noto-core python3-gi gir1.2-glib-2.0 libglib2.0-bin desktop-file-utils mako-notifier
+          apt-get install -y --no-install-recommends cargo rustc gcc libc6-dev python3-pyqt5 python3-pyqt5.qtsvg qtwayland5 sway swaybg foot dbus-daemon fonts-dejavu-core fonts-noto-core python3-gi gir1.2-glib-2.0 libglib2.0-bin desktop-file-utils mako-notifier git gh ca-certificates
           useradd --create-home tester
           cp -a . /home/tester/atom
           chown -R tester:tester /home/tester/atom
@@ -27,6 +28,9 @@ jobs:
       - name: Build and verify Debian package
         run: |
           desktop-file-validate packaging/*.desktop
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            export ATOM_BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+          fi
           runuser -u tester -- sh -c 'cd /home/tester/atom && packaging/build-deb'
           mkdir dist
           cp /home/tester/atom/dist/*.deb dist/
@@ -40,6 +44,11 @@ jobs:
           name: atom-debian13-amd64
           path: dist/
           if-no-files-found: error
+      - name: Verify the new package through the updater
+        if: github.repository == 'Atomstarz/atom_OS' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/check_update.py
   live:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live]'))
     needs: check

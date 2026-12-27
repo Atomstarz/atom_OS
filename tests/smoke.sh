@@ -25,7 +25,11 @@ while ! test -S "$XDG_RUNTIME_DIR/wayland-1" && ! test -S "$XDG_RUNTIME_DIR/wayl
     sleep .1
 done
 export WAYLAND_DISPLAY="$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f\n' | head -n1)"
-if [ "${ATOM_INSTALLED:-}" = 1 ]; then atom-desktop session &
+if [ "${ATOM_INSTALLED:-}" = 1 ]; then
+    # Exercise offline fallback, never attempt to install packages during a smoke test.
+    unset GH_TOKEN GITHUB_TOKEN
+    export GH_CONFIG_DIR="$XDG_RUNTIME_DIR/gh-empty"
+    atom-desktop start &
 else ./atom session &
 fi
 nested=$!
