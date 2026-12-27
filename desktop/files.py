@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import stat
+import tempfile
+import time
 
 from gi.repository import Gio, GLib
 from PyQt5.QtCore import QDir, QMimeData, QProcess, QThread, QUrl, Qt, pyqtSignal
@@ -11,6 +13,7 @@ from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInput
                              QTabWidget, QTreeView, QVBoxLayout, QWidget)
 
 FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS
+CUT = "application/x-atom-cut"
 
 
 def child(parent, name):
@@ -31,31 +34,56 @@ def rename(source, dest):
     gio(source).move(gio(dest), FLAGS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE, None, None, None)
 
 
-def copy_entry(source, dest):
+def copy_entry(source, dest, progress=None):
+    if progress:
+        progress.check_cancelled()
     mode = source.lstat().st_mode
     if stat.S_ISDIR(mode):
         dest.mkdir(mode=0o700)
         for path in source.iterdir():
-            copy_entry(path, dest / path.name)
+            copy_entry(path, dest / path.name, progress)
     elif stat.S_ISREG(mode) or stat.S_ISLNK(mode):
-        gio(source).copy(gio(dest), FLAGS, None, None, None)
+        if progress:
+            def report(done, total, _):
+                progress.report(source.name, done, total)
+            gio(source).copy(gio(dest), FLAGS, progress.cancel, report, None)
+        else:
+            gio(source).copy(gio(dest), FLAGS, None, None, None)
     else:
-        raise ValueError(f"Специальный файл пропущен: {source.name}")
+        raise ValueError(f"Специальные файлы нельзя копировать: {source.name}")
 
 
-def transfer(paths, folder, move=False):
-    targets = []
+def transfer(paths, folder, move=False, progress=None):
+    # Check every source and name before changing anything in the destination.
+    targets = {}
+    folder = folder.resolve(strict=True)
+    device = folder.stat().st_dev
     for src in paths:
         if not src.is_absolute() or not src.name:
             raise ValueError("Нужен абсолютный путь к файлу или папке")
         target = child(folder, src.name)
         if target in targets:
             raise FileExistsError("Среди выбранных файлов есть одинаковые имена.")
-        if not src.is_symlink() and src.is_dir() and folder.resolve().is_relative_to(src.resolve()):
+        info = src.lstat()
+        if stat.S_ISDIR(info.st_mode) and folder.is_relative_to(src.resolve(strict=True)):
             raise ValueError("Нельзя поместить папку внутрь себя.")
-        targets.append(target)
-    for src, dst in zip(paths, targets):
-        (rename if move else copy_entry)(src, dst)
+        if move and info.st_dev != device:
+            raise ValueError("Для переноса на другой диск используй копирование.")
+        targets[target] = src
+    if move:
+        for dst, src in targets.items():
+            rename(src, dst)
+        return
+    # Stage on the destination filesystem. No partial file gets its final name.
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".atom-copy-") as work:
+        for dst, src in targets.items():
+            copy_entry(src, Path(work) / dst.name, progress)
+        if progress:
+            progress.check_cancelled()
+        for dst in targets:
+            child(folder, dst.name)
+        for dst in targets:
+            rename(Path(work) / dst.name, dst)
 
 
 def trash(paths):
@@ -66,16 +94,34 @@ def trash(paths):
 
 
 class Operation(QThread):
-    def __init__(self, func, parent):
+    status = pyqtSignal(str)
+
+    def __init__(self, func, parent, copying=False):
         super().__init__(parent)
         self.func = func
         self.error = ""
+        self.cancel = Gio.Cancellable() if copying else None
+        self.last_report = 0
+
+    def check_cancelled(self):
+        if self.cancel.is_cancelled():
+            raise RuntimeError("Копирование отменено")
+
+    def report(self, name, done, total):
+        now = time.monotonic()
+        if now - self.last_report >= .15:
+            self.last_report = now
+            size = f" · {100 * done // total}%" if total > 0 else ""
+            self.status.emit(f"Копирование · {name[:64]}{size}")
 
     def run(self):
         try:
-            self.func()
+            if self.cancel:
+                self.func(self)
+            else:
+                self.func()
         except (OSError, ValueError, GLib.Error, RuntimeError) as err:
-            self.error = str(err)
+            self.error = "Копирование отменено" if self.cancel and self.cancel.is_cancelled() else str(err)
 
 
 class Browser(QWidget):
@@ -84,6 +130,7 @@ class Browser(QWidget):
     def __init__(self, folder):
         super().__init__()
         self.stack = []
+        self.forward = []
         self.current = None
         self.model = QFileSystemModel(self)
         self.model.setReadOnly(True)
@@ -107,6 +154,7 @@ class Browser(QWidget):
             raise OSError(f"Папка недоступна: {path}")
         if remember and self.current and self.current != path:
             self.stack.append(self.current)
+            self.forward.clear()
         self.current = path
         self.view.setRootIndex(self.model.setRootPath(os.fspath(path)))
         self.view.clearSelection()
@@ -120,9 +168,13 @@ class Files(QWidget):
         self.setWindowTitle("atom   /   Файлы")
         self.resize(864, 530)
         self.job = None
+        self.closed = []
+        self.cut_token = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 12)
-        top = QHBoxLayout()
+        self.toolbar = QWidget()
+        top = QHBoxLayout(self.toolbar)
+        top.setContentsMargins(0, 0, 0, 0)
         self.path = QLineEdit()
         self.path.setAccessibleName("Текущая папка")
         self.path.returnPressed.connect(self.navigate)
@@ -148,20 +200,29 @@ class Files(QWidget):
             ("Открыть терминал здесь", "F4", self.terminal),
         ]
         for label, fn, hint in [("←", self.back, "Назад   Alt+←"),
+                                ("→", self.forward, "Вперёд   Alt+→"),
                                 ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
                                 ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
             top.addWidget(self.button(label, fn, hint))
         top.addWidget(self.path, 1)
         top.addWidget(self.button("+", self.new_tab, "Новая вкладка   Ctrl+T"))
         top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
-        layout.addLayout(top)
+        layout.addWidget(self.toolbar)
         layout.addWidget(self.tabs)
-        layout.addWidget(self.note)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.note, 1)
+        self.stop = self.button("Отменить", self.cancel_copy, "Прервать копирование   Esc")
+        self.stop.hide()
+        bottom.addWidget(self.stop)
+        layout.addLayout(bottom)
+        self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.cancel_copy)
+        self.escape.setEnabled(False)
         self.new_tab()
         for key, fn in [("Ctrl+L", self.location), ("Alt+Up", lambda: self.go(self.current.parent)),
-                        ("Alt+Left", self.back), ("Ctrl+T", self.new_tab),
+                        ("Alt+Left", self.back), ("Alt+Right", self.forward),
+                        ("Ctrl+T", self.new_tab), ("Ctrl+Shift+T", self.reopen),
                         ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
-            QShortcut(QKeySequence(key), self, activated=fn)
+            QShortcut(QKeySequence(key), self, activated=lambda callback=fn: None if self.job else callback())
 
     @staticmethod
     def button(label, fn, hint):
@@ -182,9 +243,9 @@ class Files(QWidget):
     def current(self):
         return self.page.current
 
-    def new_tab(self):
+    def new_tab(self, folder=None):
         try:
-            tab = Browser(self.current if self.page else Path.home())
+            tab = Browser(folder or (self.current if self.page else Path.home()))
         except OSError as err:
             if self.page is None:
                 raise
@@ -204,8 +265,13 @@ class Files(QWidget):
             self.close()
             return
         tab = self.tabs.widget(n)
+        self.closed = self.closed[-9:] + [tab.current]
         self.tabs.removeTab(n)
         tab.deleteLater()
+
+    def reopen(self):
+        if self.closed:
+            self.new_tab(self.closed.pop())
 
     def activate_tab(self):
         if self.page is not None:
@@ -237,12 +303,23 @@ class Files(QWidget):
         except OSError as err:
             self.note.setText(str(err))
 
-    def back(self):
-        if self.page.stack:
+    def travel(self, history, reverse):
+        previous = self.current
+        while history:
             try:
-                self.page.go(self.page.stack.pop(), False)
+                self.page.go(history.pop(), False)
             except OSError as err:
                 self.note.setText(str(err))
+                continue
+            reverse.append(previous)
+            self.page.view.setFocus()
+            break
+
+    def back(self):
+        self.travel(self.page.stack, self.page.forward)
+
+    def forward(self):
+        self.travel(self.page.forward, self.page.stack)
 
     def hidden(self):
         self.model.setFilter(self.model.filter() ^ QDir.Hidden)
@@ -308,7 +385,7 @@ class Files(QWidget):
             mime = QMimeData()
             mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
             if cut:
-                mime.setData("application/x-atom-cut", b"1")
+                mime.setData(CUT, os.urandom(16))
             QApplication.clipboard().setMimeData(mime)
             self.note.setText(("К перемещению" if cut else "К копированию") + f" · {len(paths)}")
 
@@ -321,12 +398,17 @@ class Files(QWidget):
         if not paths or len(paths) != len(data.urls()):
             self.note.setText("Поддерживаются только локальные файлы")
             return
-        move = data.hasFormat("application/x-atom-cut")
+        token = bytes(data.data(CUT)) if data.hasFormat(CUT) else None
+        move = token is not None
         folder = self.current
         if move and QMessageBox.question(self, "Переместить", f"Переместить {len(paths)} в {folder}?",
                                          QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        self.run(lambda: transfer(paths, folder, move))
+        if move:
+            self.cut_token = token
+            self.run(lambda: transfer(paths, folder, True))
+        else:
+            self.run(lambda progress: transfer(paths, folder, progress=progress), copying=True)
 
     def trash(self):
         paths = self.selected()
@@ -338,19 +420,36 @@ class Files(QWidget):
         if not QProcess.startDetached("foot", ["--working-directory="+str(self.current)]):
             self.note.setText("Не найден терминал foot")
 
-    def run(self, fn):
+    def run(self, fn, copying=False):
         if self.job:
             return
-        self.job = Operation(fn, self)
+        self.job = Operation(fn, self, copying)
         self.job.finished.connect(self.finished)
+        self.job.status.connect(self.note.setText)
         self.note.setText("Операция выполняется…")
-        self.setEnabled(False)
+        self.toolbar.setEnabled(False)
+        self.tabs.setEnabled(False)
+        self.stop.setVisible(copying)
+        self.escape.setEnabled(copying)
         self.job.start()
 
+    def cancel_copy(self):
+        if self.job and self.job.cancel:
+            self.job.cancel.cancel()
+            self.note.setText("Отмена копирования…")
+
     def finished(self):
-        self.setEnabled(True)
+        self.toolbar.setEnabled(True)
+        self.tabs.setEnabled(True)
+        self.stop.hide()
+        self.escape.setEnabled(False)
         self.page.view.setFocus()
         self.note.setText(self.job.error or "Готово")
+        if not self.job.error and self.cut_token:
+            data = QApplication.clipboard().mimeData()
+            if data and bytes(data.data(CUT)) == self.cut_token:
+                QApplication.clipboard().clear()
+        self.cut_token = None
         self.job.deleteLater()
         self.job = None
 

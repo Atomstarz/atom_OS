@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import os
 import sys
 
 # Neither hotkeys nor session setup need a connection to a display.
@@ -11,7 +12,9 @@ if sys.argv[1:] in (["cycle"], ["prepare"]):
             directory = atom_profile.runtime()
             if directory is None:
                 raise ValueError("Нет каталога сеанса")
-            atom_profile.prepare(atom_profile.load(), directory)
+            reason = atom_profile.prepare_session(directory, os.getenv("ATOM_SAFE") == "1")
+            if reason:
+                print(f"Atom: {reason} Изменения настроек действуют до выхода.", file=sys.stderr)
     except (ImportError, OSError, ValueError) as err:
         sys.exit(f"Atom: {err}")
 else:

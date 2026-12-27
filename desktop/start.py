@@ -34,6 +34,8 @@ def api(endpoint, *, binary=False):
         ).stdout
     except FileNotFoundError as err:
         raise ValueError("Для обновлений установите GitHub CLI через sudo apt install gh.") from err
+    except subprocess.TimeoutExpired as err:
+        raise ValueError("GitHub не ответил вовремя.") from err
     except subprocess.CalledProcessError as err:
         raise ValueError("GitHub недоступен. Проверьте сеть и вход через gh auth login.") from err
     if binary:
@@ -98,7 +100,15 @@ def unpack(raw, directory, build):
 
 
 def installed_version():
-    return subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", PACKAGE], text=True).strip()
+    result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status} ${Version}", PACKAGE],
+                            capture_output=True, text=True)
+    if result.returncode == 1 or result.stdout.startswith(("config-files ", "not-installed ")):
+        return ""
+    result.check_returncode()
+    status, _, version = result.stdout.partition(" ")
+    if status != "installed" or not version:
+        raise SystemExit("Atom: установка пакета не завершена. Проверьте dpkg -s atom-desktop.")
+    return version.strip()
 
 
 def update_package():
@@ -110,11 +120,12 @@ def update_package():
         return
     with tempfile.TemporaryDirectory(prefix="atom-update-") as work:
         path, version = unpack(download(run_id), Path(work), number)
-        if subprocess.run(["dpkg", "--compare-versions", version, "gt", current]).returncode:
+        if current and subprocess.run(["dpkg", "--compare-versions", version, "gt", current]).returncode:
             message(f"Установленная версия {current} не старее {version}.")
             return
-        message(f"Пакет проверен. Обновляю {current} → {version}.")
-        # Never pass the calling user's environment, a shell command or a URL to apt.
+        message(f"Пакет проверен. Установка {version}." if not current else
+                f"Пакет проверен. Обновляю {current} → {version}.")
+        # Only the installation of a checked local package needs privileges.
         try:
             subprocess.run(["/usr/bin/sudo", "/usr/bin/apt-get", "--no-remove", "install", path],
                            check=True)
@@ -151,7 +162,7 @@ def start(mode):
     display = os.getenv("WAYLAND_DISPLAY")
     if not runtime.is_absolute() or not display or not (runtime / display).is_socket():
         raise SystemExit("Atom: откройте терминал в KDE Wayland.")
-    launcher = "/usr/bin/atom-desktop" if mode == "package" else str(ROOT / "atom")
+    launcher = str(ROOT / "atom") if mode == "source" else "/usr/bin/atom-desktop"
     with (runtime / "atom-update.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -159,18 +170,20 @@ def start(mode):
             raise SystemExit("Atom: другая проверка обновлений уже выполняется.")
         message("Проверяю обновления…")
         try:
-            if mode == "package":
+            if mode != "source":
                 update_package()
             else:
                 update_source(ROOT)
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError,
                 zipfile.BadZipFile, zlib.error, EOFError) as err:
+            if mode == "install":
+                raise SystemExit(f"Atom: не удалось установить пакет. {err}") from err
             message(f"Обновление пропущено. {err} Запускаю локальную версию.")
         os.execl(launcher, launcher, "session")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["package"], ["source"]):
+    if sys.argv[1:] not in (["package"], ["source"], ["install"]):
         sys.exit("Используйте atom-desktop start или ./atom start")
     try:
         start(sys.argv[1])

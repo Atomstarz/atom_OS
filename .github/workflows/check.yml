@@ -38,6 +38,7 @@ jobs:
           test -x /usr/lib/atom-desktop/atom-session
           test -f /usr/share/wayland-sessions/atom.desktop
           runuser -u tester -- sh -c 'cd /home/tester/atom && ATOM_INSTALLED=1 dbus-run-session -- tests/smoke.sh'
+          runuser -u tester -- sh -c 'cd /home/tester/atom && ATOM_INSTALLED=1 ATOM_TEST_DAMAGED=1 dbus-run-session -- tests/smoke.sh'
           (cd dist && sha256sum *.deb > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

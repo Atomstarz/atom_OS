@@ -54,6 +54,16 @@ def wait_windows(ids, floating=None):
 find_socket()
 subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
+if profile.temporary_profile() != (os.getenv("ATOM_TEST_DAMAGED") == "1"):
+    raise RuntimeError("Incorrect profile selected at startup")
+# Test custom bindings with a running Sway compositor, not only the parser.
+original = profile.load()
+custom = dict(original, keys=dict(original["keys"], files="Super+T", terminal="Ctrl+Alt+T",
+                                 monitor="Ctrl+Super+M", cycle="Alt+Shift+T", close="Super+Shift+T",
+                                 float="Off"))
+profile.save(custom, original)
+subprocess.run(["sway", "-C", "-c", str(runtime / "sway.conf")], check=True, timeout=15)
+profile.save(original, custom)
 with sway_ipc.session(runtime) as wm:
     wm.command("exec atom-ui files")
     wm.command("exec foot")

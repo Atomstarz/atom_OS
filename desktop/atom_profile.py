@@ -24,6 +24,43 @@ ACTIONS = {
 }
 
 
+# Bare letters retain the Alt bindings stored in 0.2 and 0.3 profiles.
+MODIFIERS = {
+    "Alt": "Mod1", "Super": "Mod4", "Ctrl+Alt": "Ctrl+Mod1",
+    "Ctrl+Super": "Ctrl+Mod4", "Alt+Shift": "Mod1+Shift", "Super+Shift": "Mod4+Shift",
+}
+
+
+def shortcut(modifier, letter):
+    if modifier == "Off":
+        return "Off"
+    return letter if modifier == "Alt" else f"{modifier}+{letter}"
+
+
+def split_shortcut(value):
+    if isinstance(value, str):
+        modifier, _, letter = value.rpartition("+")
+        if value == "Super+L":
+            raise ValueError("Super + L занято блокировкой экрана")
+        if (modifier or "Alt") in MODIFIERS and re.fullmatch("[A-Z]", letter):
+            if shortcut(modifier or "Alt", letter) == value:
+                return modifier or "Alt", letter
+    raise ValueError("Выберите модификатор и латинскую букву A–Z")
+
+
+def validate_shortcuts(keys):
+    if not isinstance(keys, dict) or set(keys) != set(ACTIONS):
+        raise ValueError("Неверный список действий")
+    used = {}
+    for action, value in keys.items():
+        if value == "Off":
+            continue
+        binding = split_shortcut(value)
+        if binding in used:
+            raise ValueError("Занято · " + ACTIONS[used[binding]][0] + " и " + ACTIONS[action][0])
+        used[binding] = action
+
+
 def defaults():
     return dict(mode=0, gap=12, accent=ACCENTS[0], scene=0,
                 keys={k: v[1] for k, v in ACTIONS.items()})
@@ -37,23 +74,27 @@ def validate(cfg):
             raise ValueError(f"Недопустимое значение {field}")
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
-    keys = cfg["keys"]
-    if not isinstance(keys, dict) or set(keys) != set(ACTIONS):
-        raise ValueError("Неверный список действий")
-    if any(not isinstance(v, str) or not re.fullmatch("[A-Z]", v) for v in keys.values()):
-        raise ValueError("Нужна одна латинская буква A–Z")
-    if len(set(keys.values())) != len(keys):
-        raise ValueError("Это сочетание уже занято")
+    validate_shortcuts(cfg["keys"])
     return cfg
 
 
+def temporary_profile():
+    directory = runtime()
+    return directory is not None and (directory / "temporary").is_dir()
+
+
 def profile_path():
+    if temporary_profile():
+        return runtime() / "temporary" / "profile.json"
     root = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(root) / "atom-desktop" / "profile.json"
 
 
 def read_profile(path):
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except RecursionError as err:
+        raise ValueError("Слишком много уровней вложенности в профиле") from err
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
     if isinstance(keys, dict) and set(keys) == set(ACTIONS) - {"launcher", "monitor"}:
         # Keep every v0.2 shortcut, even if it already uses a new default key.
@@ -120,8 +161,10 @@ def config(cfg, directory):
         if not Path("/etc/atom-live").exists():
             lines.append("bindsym --no-repeat --to-code Mod4+l exec swaylock -c 10191d")
     for action, (_, _, command) in ACTIONS.items():
-        key = cfg["keys"][action].lower()
-        lines.append(f"bindsym --no-repeat --to-code Mod1+{key} {command}")
+        binding = cfg["keys"][action]
+        if binding != "Off":
+            mod, letter = split_shortcut(binding)
+            lines.append(f"bindsym --no-repeat --to-code {MODIFIERS[mod]}+{letter.lower()} {command}")
     for i in range(1, 5):
         lines.extend([f"bindsym Mod1+{i} workspace number {i}",
                       f"bindsym Mod1+Shift+{i} move container to workspace number {i}"])
@@ -197,6 +240,22 @@ def ensure_scene(scene, directory):
         os.replace(temp, path)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+def prepare_session(directory, temporary=False):
+    """Use a private throwaway profile if the user's settings cannot be read."""
+    reason = "Запрошен запуск с начальными настройками."
+    if not temporary:
+        try:
+            cfg = load()
+        except (ValueError, OSError) as exc:
+            reason = f"Не удалось прочитать профиль. {exc}"
+        else:
+            prepare(cfg, directory)
+            return
+    (directory / "temporary").mkdir(mode=0o700)
+    prepare(defaults(), directory)
+    return reason
 
 
 def prepare(cfg, directory):

@@ -99,6 +99,31 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(len(installs), 1)
             self.assertFalse(installs[0].exists())
 
+    def test_first_install_only_launches_after_success(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(Path, "is_socket", return_value=True), \
+                patch.dict(os.environ, XDG_RUNTIME_DIR=temp, WAYLAND_DISPLAY="wl", clear=True), \
+                patch("start.os.geteuid", return_value=1000), patch("start.os.execl") as launch:
+            with patch("start.update_package", side_effect=ValueError("offline")), self.assertRaises(SystemExit):
+                start.start("install")
+            launch.assert_not_called()
+            with patch("start.update_package") as install:
+                start.start("install")
+                install.assert_called_once()
+            launch.assert_called_once_with("/usr/bin/atom-desktop", "/usr/bin/atom-desktop", "session")
+
+    def test_package_status_from_dpkg(self):
+        with tempfile.TemporaryDirectory() as db, patch.dict(os.environ, DPKG_ADMINDIR=db):
+            status = Path(db) / "status"
+            status.touch()
+            self.assertEqual(start.installed_version(), "")
+            record = ("Package: atom-desktop\nStatus: install ok installed\nArchitecture: amd64\n"
+                      "Version: 0.3.1+build11\nMaintainer: Test <test@example.org>\nDescription: Test\n\n")
+            status.write_text(record)
+            self.assertEqual(start.installed_version(), "0.3.1+build11")
+            status.write_text(record.replace("ok installed", "ok unpacked"))
+            with self.assertRaises(SystemExit):
+                start.installed_version()
+
     def test_failed_install_does_not_launch(self):
         real_run = subprocess.run
 

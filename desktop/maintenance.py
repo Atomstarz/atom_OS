@@ -48,6 +48,8 @@ def doctor():
         except OSError:
             pass
     check("Сокет Wayland", valid, "запусти команду в графической сессии Wayland")
+    if profile.temporary_profile():
+        print("[i] Временный профиль. Проверьте основной профиль после выхода из Atom.")
     try:
         cfg = profile.load()
         title = "Профиль" if profile.profile_path().exists() else "Начальный профиль"

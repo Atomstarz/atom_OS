@@ -28,12 +28,13 @@ set -eu
 export ATOM_ROOT=/usr/lib/atom-desktop
 case "${1:-settings}" in
   start) exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/start.py" package ;;
+  safe) export ATOM_SAFE=1; exec "$ATOM_ROOT/atom-session" start ;;
   login) exec "$ATOM_ROOT/atom-session" login ;;
   session) exec "$ATOM_ROOT/atom-session" start ;;
   doctor|restore) exec /usr/bin/python3 "$ATOM_ROOT/desktop/maintenance.py" "$@" ;;
   bench) shift; exec /usr/bin/python3 "$ATOM_ROOT/desktop/bench.py" "$@" ;;
   settings|files|launcher|monitor|windows|logout) exec "$ATOM_ROOT/desktop/atom-ui" "${1:-settings}" ;;
-  *) echo 'atom-desktop [start|session|settings|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
+  *) echo 'atom-desktop [start|session|safe|settings|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
 esac
 LAUNCH
 chmod 755 "$out/usr/bin/atom-desktop"

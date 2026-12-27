@@ -1,0 +1,237 @@
+"""Regression cases for interrupted transfers, temporary profiles and key bindings."""
+from contextlib import nullcontext
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
+from PyQt5.QtCore import Qt, QCoreApplication, QEvent
+from PyQt5.QtTest import QTest
+from PyQt5.QtWidgets import QApplication, QMessageBox
+import atom_profile as profile
+import files
+import main
+
+app = QApplication.instance() or QApplication(["atom-tests"])
+
+
+class Work(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.dict(os.environ, XDG_CONFIG_HOME=tmp.name, ATOM_RUNTIME="", SWAYSOCK="")
+        env.start()
+        self.addCleanup(env.stop)
+        self.cfg = profile.defaults()
+        self.runtime = self.root / "runtime"
+        self.runtime.mkdir()
+
+    def widget(self, view):
+        view.show()
+        app.processEvents()
+        self.addCleanup(QCoreApplication.sendPostedEvents, None, QEvent.DeferredDelete)
+        self.addCleanup(view.deleteLater)
+        return view
+
+
+class Session(Work):
+    def test_bad_profile_preserved_through_temporary_save(self):
+        original = profile.profile_path()
+        backup = profile.backup_path()
+        profile.write(original, "{ broken")
+        profile.write(backup, profile.encode(dict(self.cfg, gap=19)))
+        os.environ["ATOM_RUNTIME"] = str(self.runtime)
+        self.assertIn("профиль", profile.prepare_session(self.runtime))
+        self.assertTrue(profile.temporary_profile())
+        self.assertEqual(profile.load(), self.cfg)
+        with patch("sway_ipc.session", return_value=nullcontext(Mock())):
+            profile.save(dict(self.cfg, gap=4))
+        self.assertEqual(profile.load()["gap"], 4)
+        self.assertEqual(original.read_text(), "{ broken")
+        self.assertEqual(profile.read_profile(backup)["gap"], 19)
+        del os.environ["ATOM_RUNTIME"]
+        self.assertFalse(profile.temporary_profile())
+        damaged = profile.restore()
+        self.assertEqual(Path(damaged).read_text(), "{ broken")
+        self.assertEqual(profile.load()["gap"], 19)
+
+    def test_safe_keeps_original_profile_and_uses_defaults(self):
+        profile.save(dict(self.cfg, mode=2))
+        source = profile.profile_path()
+        before = source.read_bytes()
+        os.environ.update(ATOM_RUNTIME=str(self.runtime), ATOM_SAFE="1")
+        ui = Path(profile.__file__).parent / "atom-ui"
+        result = subprocess.run([ui, "prepare"], capture_output=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(profile.read_profile(self.runtime / "active.json"), self.cfg)
+        self.assertEqual(source.read_bytes(), before)
+        self.assertTrue(profile.temporary_profile())
+        self.assertIn(self.runtime, profile.profile_path().parents)
+
+    def test_normal_start_keeps_saved_settings(self):
+        profile.save(dict(self.cfg, gap=7))
+        os.environ["ATOM_RUNTIME"] = str(self.runtime)
+        self.assertIsNone(profile.prepare_session(self.runtime))
+        self.assertFalse(profile.temporary_profile())
+        self.assertEqual(profile.read_profile(self.runtime/"active.json")["gap"], 7)
+
+    def test_invalid_key_binding_is_refused(self):
+        for value in ("Super+L", "Alt+T", "Alt+Shift+F1", "+X", "Ctrl+A", "Super+Z; exit",
+                      "Ctrl+Alt+Z\nexec true", "Mod4+T", ["T"], None):
+            self.cfg["keys"]["terminal"] = value
+            with self.subTest(value), self.assertRaises(ValueError):
+                profile.config(self.cfg, self.runtime)
+
+    def test_custom_keys_are_independent_and_disabling_keeps_fallbacks(self):
+        self.cfg["keys"].update(files="Super+T", cycle="Ctrl+Alt+T", settings="Ctrl+Super+T",
+                                close="Alt+Shift+T", monitor="Super+Shift+T", launcher="Off", float="Off")
+        rules = profile.config(self.cfg, self.runtime)
+        for group in profile.MODIFIERS.values():
+            self.assertIn(f"--to-code {group}+t ", rules)
+        self.assertIn("Mod1+space exec atom-ui launcher", rules)
+        self.assertNotIn("floating toggle", rules)
+        self.assertNotIn("Mod1+p exec atom-ui launcher", rules)
+        profile.save(self.cfg)
+        self.assertEqual(profile.load(), self.cfg)
+
+    def test_reenable_after_old_key_was_reassigned(self):
+        center = self.widget(main.Center(self.cfg))
+        center.key("files", "Off")
+        center.key("monitor", "F")
+        mod = center.modifiers["files"]
+        mod.setCurrentIndex(mod.findData("Alt"))
+        center.read_key("files")
+        self.assertNotIn(center.cfg["keys"]["files"], ("F", "Off"))
+        self.assertEqual(center.cfg["keys"]["monitor"], "F")
+
+    def test_modifier_edit_save_conflict_and_undo(self):
+        center = self.widget(main.Center(self.cfg))
+        center.select(2)
+        box = center.modifiers["files"]
+        box.setCurrentIndex(box.findData("Super"))
+        box.activated[int].emit(box.currentIndex())
+        self.assertEqual(center.cfg["keys"]["files"], "Super+F")
+        center.key("terminal", "Super+F")
+        self.assertIn("Занято", center.message.text())
+        self.assertEqual(center.cfg["keys"]["terminal"], "T")
+        center.key("files", "Super+L")
+        self.assertEqual(center.combos["files"].currentText(), "F")
+        center.commit.click()
+        self.assertEqual(profile.load()["keys"]["files"], "Super+F")
+        center.key("files", "Off")
+        self.assertFalse(center.combos["files"].isEnabled())
+        center.undo.click()
+        self.assertEqual(box.currentData(), "Super")
+        self.assertTrue(center.combos["files"].isEnabled())
+
+
+class FileOperations(Work):
+    def setUp(self):
+        super().setUp()
+        self.source = self.root / "рабочие материалы"
+        self.source.mkdir()
+        self.dest = self.root / "вторая папка"
+        self.dest.mkdir()
+        self.doc = self.source / "тест.txt"
+        self.doc.write_text("original")
+
+    def test_missing_source_stops_entire_move(self):
+        with self.assertRaises(FileNotFoundError):
+            files.transfer([self.doc, self.source/"gone"], self.dest, True)
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertEqual(self.doc.read_text(), "original")
+
+    def test_failed_directory_copy_does_not_publish_partial_data(self):
+        bad = self.source / "folder"
+        bad.mkdir()
+        os.mkfifo(bad / "pipe")
+        with self.assertRaises(ValueError):
+            files.transfer([self.doc, bad], self.dest)
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertTrue(self.doc.exists())
+
+    def test_new_file_appears_while_copy_runs(self):
+        real_copy = files.copy_entry
+        target = self.dest / self.doc.name
+
+        def late_change(*args):
+            real_copy(*args)
+            self.assertFalse(target.exists())
+            target.write_text("someone else")
+
+        with patch("files.copy_entry", side_effect=late_change), self.assertRaises(FileExistsError):
+            files.transfer([self.doc], self.dest)
+        self.assertEqual(target.read_text(), "someone else")
+        self.assertEqual(list(self.dest.iterdir()), [target])
+
+    def test_escape_aborts_copy_and_removes_work_files(self):
+        view = self.widget(files.Files())
+        view.go(self.dest)
+        gate, entered = threading.Event(), threading.Event()
+
+        def slow_copy(src, target, progress):
+            target.write_text("partial")
+            entered.set()
+            gate.wait(4)
+            progress.check_cancelled()
+
+        with patch("files.copy_entry", side_effect=slow_copy):
+            view.run(lambda job: files.transfer([self.doc], self.dest, progress=job), copying=True)
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertFalse((self.dest / self.doc.name).exists())
+                self.assertTrue(view.stop.isVisible())
+                QTest.keyClick(view, Qt.Key_Escape)
+            finally:
+                gate.set()
+                view.job.wait(3000)
+                app.processEvents()
+        self.assertIsNone(view.job)
+        self.assertIn("отменено", view.note.text())
+        self.assertTrue(view.tabs.isEnabled())
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertTrue(self.doc.exists())
+
+    def test_forward_history_and_reopen(self):
+        view = self.widget(files.Files())
+        view.go(self.source)
+        view.go(self.dest)
+        view.back()
+        self.assertEqual(view.current, self.source)
+        QTest.keyClick(view.page.view, Qt.Key_Right, Qt.AltModifier)
+        self.assertEqual(view.current, self.dest)
+        view.back()
+        view.go(self.root)
+        view.forward()
+        self.assertEqual(view.current, self.root)
+        view.new_tab()
+        view.go(self.source)
+        view.close_tab(1)
+        QTest.keyClick(view.page.view, Qt.Key_T, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertEqual(view.current, self.source)
+        self.assertEqual(view.tabs.count(), 2)
+
+    def test_cut_clears_only_the_original_clipboard(self):
+        view = self.widget(files.Files())
+        view.go(self.dest)
+        clipboard = app.clipboard()
+        self.addCleanup(clipboard.clear)
+        for change in (False, True):
+            with patch.object(view, "selected", return_value=[self.doc]):
+                view.copy(True)
+            with patch("files.QMessageBox.question", return_value=QMessageBox.Yes):
+                view.paste()
+            if change:
+                clipboard.setText("new")
+            self.assertTrue(view.job.wait(3000))
+            app.processEvents()
+            self.assertFalse(self.doc.exists())
+            self.assertEqual(clipboard.text(), "new" if change else "")
+            (self.dest / self.doc.name).rename(self.doc)

@@ -131,11 +131,14 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.3.1", "caption")
+        self.version = text("  ATOM   /   0.4.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
         frame.addLayout(column, 1)
+        if prefs.temporary_profile():
+            column.addWidget(text("Временный профиль · Настройки сбросятся при выходе. "
+                                  "Основной профиль не изменён. Файлы сохраняются как обычно.", "hint", True))
         column.addWidget(self.stack, 1)
         for build in (self.windows, self.appearance, self.keys, self.system):
             scroll = QScrollArea()
@@ -289,17 +292,26 @@ class Center(QWidget):
 
     def keys(self, box):
         box.addWidget(text("Горячие клавиши", "h1"))
-        box.addWidget(text("Внутри сеанса Atom удерживай Alt и нажми выбранную клавишу. "
-                           "Сочетания KDE могут иметь приоритет.", "dim", True))
+        box.addWidget(text("Выбери модификатор и букву для каждого действия. "
+                           "Сочетания работают в обеих раскладках. Во вложенном окне KDE может перехватить клавиши.",
+                           "dim", True))
         self.combos = {}
+        self.modifiers = {}
         frame, content = card()
         for action, (title, _, _) in prefs.ACTIONS.items():
+            mods = QComboBox()
+            for group in prefs.MODIFIERS:
+                mods.addItem(group.replace("+", " + "), group)
+            mods.addItem("Отключено", "Off")
+            mods.setAccessibleName(title + " · модификатор")
             combo = QComboBox()
-            combo.addItems(["Alt + " + c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"])
-            combo.setAccessibleName(title)
-            combo.activated[int].connect(lambda n, k=action: self.key(k, chr(65+n)))
+            combo.addItems(list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+            combo.setAccessibleName(title + " · клавиша")
+            for control in (mods, combo):
+                control.activated[int].connect(lambda _, k=action: self.read_key(k))
             self.combos[action] = combo
-            content.addLayout(line(text(title, "", True), None, combo))
+            self.modifiers[action] = mods
+            content.addLayout(line(text(title, "", True), None, mods, combo))
         box.addWidget(frame)
         box.addWidget(text("Alt + 1…4   ·   Рабочие пространства       Alt + Enter   ·   Терминал", "dim", True))
         box.addWidget(text("Super + стрелки   ·   Выбрать окно       Super + Shift + стрелки   ·   Передвинуть", "dim", True))
@@ -307,7 +319,7 @@ class Center(QWidget):
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.3.1", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.4.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -345,14 +357,41 @@ class Center(QWidget):
         self.doctor.deleteLater()
         self.doctor = None
 
-    def key(self, action, letter):
+    def show_key(self, action):
+        value = self.cfg["keys"][action]
+        if value == "Off":
+            mod, letter = "Off", prefs.ACTIONS[action][1]
+        else:
+            mod, letter = prefs.split_shortcut(value)
+        control = self.modifiers[action]
+        control.setCurrentIndex(control.findData(mod))
+        self.combos[action].setCurrentText(letter)
+        self.combos[action].setEnabled(mod != "Off")
+
+    def read_key(self, action):
+        mod = self.modifiers[action].currentData()
+        letter = self.combos[action].currentText()
         keys = self.cfg["keys"]
-        for other, value in keys.items():
-            if other != action and value == letter:
-                self.combos[action].setCurrentIndex(ord(keys[action])-65)
-                self.message.setText("Занято: " + prefs.ACTIONS[other][0])
-                return
-        keys[action] = letter
+        if keys[action] == "Off" and mod != "Off":
+            # The old letter may have been reassigned while this shortcut was off.
+            for candidate in letter + "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                binding = prefs.shortcut(mod, candidate)
+                if binding != "Super+L" and binding not in keys.values():
+                    letter = candidate
+                    break
+        self.key(action, prefs.shortcut(mod, letter))
+
+    def key(self, action, binding):
+        draft = dict(self.cfg["keys"])
+        draft[action] = binding
+        try:
+            prefs.validate_shortcuts(draft)
+        except ValueError as err:
+            self.show_key(action)
+            self.message.setText(str(err))
+            return
+        self.cfg["keys"] = draft
+        self.show_key(action)
         self.update_state()
 
     def change(self, name, value):
@@ -365,8 +404,8 @@ class Center(QWidget):
     def reset(self, cfg):
         self.cfg.update(copy.deepcopy(cfg))
         self.slider.setValue(self.cfg["gap"])
-        for action, combo in self.combos.items():
-            combo.setCurrentIndex(ord(self.cfg["keys"][action])-65)
+        for action in self.combos:
+            self.show_key(action)
         style(self.cfg)
         self.select(self.stack.currentIndex())
         self.update_state()

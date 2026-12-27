@@ -25,6 +25,10 @@ while ! test -S "$XDG_RUNTIME_DIR/wayland-1" && ! test -S "$XDG_RUNTIME_DIR/wayl
     sleep .1
 done
 export WAYLAND_DISPLAY="$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f\n' | head -n1)"
+if [ "${ATOM_TEST_DAMAGED:-}" = 1 ]; then
+    mkdir -p "$XDG_CONFIG_HOME/atom-desktop"
+    printf '{broken' > "$XDG_CONFIG_HOME/atom-desktop/profile.json"
+fi
 if [ "${ATOM_INSTALLED:-}" = 1 ]; then
     # Exercise offline fallback, never attempt to install packages during a smoke test.
     unset GH_TOKEN GITHUB_TOKEN
@@ -38,3 +42,8 @@ export ATOM_RUNTIME="$XDG_RUNTIME_DIR/atom-$nested"
 wait "$nested"
 nested=''
 test ! -d "$ATOM_RUNTIME"
+if [ "${ATOM_TEST_DAMAGED:-}" = 1 ]; then
+    test "$(cat "$XDG_CONFIG_HOME/atom-desktop/profile.json")" = '{broken'
+    test ! -f "$XDG_CONFIG_HOME/atom-desktop/previous.json"
+    echo 'Recovery session exited with original profile intact'
+fi
