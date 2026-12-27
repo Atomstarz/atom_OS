@@ -8,14 +8,11 @@ import sys
 from PyQt5.QtCore import Qt, QSize, QFileSystemWatcher, QTimer, QThread, QProcess, QTranslator, QLibraryInfo
 from PyQt5.QtGui import QIcon, QPixmap, QPainter
 from PyQt5.QtSvg import QSvgRenderer
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox,
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox,
                              QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                              QScrollArea, QSlider, QStackedWidget,
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
-from scene import Playground
-from files import Files
-from wallpaper import wallpaper
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
@@ -131,7 +128,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.4.0", "caption")
+        self.version = text("  ATOM   /   0.5.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -219,7 +216,8 @@ class Center(QWidget):
 
     def windows(self, box):
         box.addWidget(text("Управление окнами", "h1"))
-        box.addWidget(text("Попробуй разные раскладки прямо здесь. Перетаскивай окна мышью.", "dim", True))
+        box.addWidget(text("Тяни окно за заголовок. В меню ⋯ можно выбрать половину экрана. "
+                           "Свёрнутые окна найдёшь в «Окнах» на панели.", "dim", True))
         if prefs.runtime():
             box.addLayout(line(
                 button("Приложения   Alt + Space", lambda: self.start_tool("launcher")),
@@ -229,6 +227,7 @@ class Center(QWidget):
             ))
             if Path("/etc/atom-live").exists():
                 box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
+        from scene import Playground
         self.demo = Playground(self.cfg)
         self.demo.setMinimumHeight(215)
         box.addWidget(self.demo)
@@ -313,18 +312,35 @@ class Center(QWidget):
             self.modifiers[action] = mods
             content.addLayout(line(text(title, "", True), None, mods, combo))
         box.addWidget(frame)
+        box.addWidget(text("Alt + F9   ·   Свернуть       Alt + Shift + F9   ·   Вернуть       Alt + F10   ·   Развернуть", "dim", True))
+        box.addWidget(text("Alt + F11   ·   Полный экран       Alt + F4   ·   Закрыть. Внутри KDE используй × на панели Atom.", "dim", True))
+        box.addWidget(text("Ctrl + Super + стрелки   ·   Размер       Добавь Shift к ← или →, чтобы занять половину экрана.", "dim", True))
         box.addWidget(text("Alt + 1…4   ·   Рабочие пространства       Alt + Enter   ·   Терминал", "dim", True))
         box.addWidget(text("Super + стрелки   ·   Выбрать окно       Super + Shift + стрелки   ·   Передвинуть", "dim", True))
         box.addWidget(text("Alt + Space   ·   Приложения       Alt + Tab   ·   Окна       Alt + Shift + Esc   ·   Выход", "hint", True))
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.4.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.5.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
                              ("Запуск", {"login": "Рабочий стол Atom", "nested": "Вложенный сеанс"}.get(os.getenv("ATOM_KIND"), "Обычное приложение"))):
             content.addLayout(line(text(title), None, text(value, "value", True)))
+        box.addWidget(frame)
+        frame, content = card()
+        self.power = QComboBox()
+        self.power.setAccessibleName("Частота обновления показателей")
+        self.power.addItems(["Авто", "Обычная", "Экономия"])
+        self.power.activated[int].connect(lambda n: self.change("power", n))
+        content.addLayout(line(text("Обновление показателей", "label", True), None, self.power))
+        content.addWidget(text("Обычно панель обновляется каждые 2 с, монитор — каждые 3 с. "
+                               "В экономии оба обновляются раз в 8 с. Авто включает экономию при разряде батареи.", "dim", True))
+        self.welcome = QCheckBox("Открывать настройки при входе в Atom")
+        self.welcome.clicked.connect(lambda on: self.change("welcome", on))
+        content.addWidget(self.welcome)
+        content.addWidget(text("Сними галочку, чтобы запускать рабочий стол без дополнительного окна. "
+                               "Настройки всегда доступны по щелчку на часы.", "dim", True))
         box.addWidget(frame)
         box.addLayout(line(
             button("Монитор системы", lambda: self.start_tool("monitor")),
@@ -412,6 +428,8 @@ class Center(QWidget):
 
     def update_state(self):
         mode = self.cfg["mode"]
+        self.power.setCurrentIndex(self.cfg["power"])
+        self.welcome.setChecked(self.cfg["welcome"])
         self.modes.button(mode).setChecked(True)
         self.scenes.button(self.cfg["scene"]).setChecked(True)
         self.description.setText((
@@ -427,6 +445,7 @@ class Center(QWidget):
         self.demo.update()
         if getattr(self, "scene", None) != self.cfg["scene"]:
             self.scene = self.cfg["scene"]
+            from wallpaper import wallpaper
             self.landscape.setPixmap(QPixmap.fromImage(wallpaper(self.scene, 1440, 480)))
         for b, col in zip(self.colors, prefs.ACCENTS):
             border = "3px solid white" if self.cfg["accent"] == col else "2px solid #192327"
@@ -522,8 +541,14 @@ def main(argv):
         elif action == "monitor":
             from monitor import Monitor
             window = Monitor()
+        elif action == "files":
+            from files import Files
+            window = Files()
         else:
-            window = Files() if action == "files" else Center(cfg)
+            window = Center(cfg)
+        if prefs.runtime():
+            from titlebar import TitleBar
+            window.layout().setMenuBar(TitleBar(window, action in ("launcher", "windows", "logout")))
         window.show()
         return app.exec_()
     except (OSError, ValueError) as err:

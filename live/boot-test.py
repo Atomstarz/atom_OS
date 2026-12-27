@@ -70,6 +70,24 @@ def check(iso, efi):
                             time.sleep(.8)
                             command("sendkey alt-f")
 
+                    for phase, keys, visible in (("minimize", "alt-f9", False),
+                                                 ("restore", "alt-shift-f9", True),
+                                                 ("close", "alt-f4", False)):
+                        command("sendkey " + keys)
+                        shot = shots / f"{name}-{phase}.ppm"
+                        end = time.monotonic() + 30
+                        while time.monotonic() < end and vm.poll() is None:
+                            time.sleep(2)
+                            command(f"screendump {shot}")
+                            data = shot.read_bytes()
+                            files = data.count(bytes.fromhex("141e22"))
+                            settings = data.count(bytes.fromhex("151e22"))
+                            print(name, phase, files, settings, flush=True)
+                            if (visible and files > 5000) or (not visible and files < 500 and settings > 5000):
+                                break
+                        else:
+                            raise RuntimeError(f"Files did not {phase} in {name}")
+
                     # Exercise the unprivileged Live user's normal shutdown path.
                     # Only the VM receives these keys. Cancel has initial focus.
                     command("sendkey alt-shift-esc")

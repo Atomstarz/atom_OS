@@ -2,7 +2,7 @@
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::{self, Command, Stdio};
@@ -120,7 +120,14 @@ fn used_mib(info: &str) -> Option<u64> {
 fn click_action(line: &str) -> Option<&'static str> {
     let (_, part) = line.split_once("\"name\"")?;
     let name = part.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?.split('"').next()?;
-    ["launcher", "settings", "files", "monitor", "cycle", "logout", "windows"]
+    // A scroll event on the bar must never close or hide a window.
+    let (_, button) = line.split_once("\"button\"")?;
+    let button = button.trim_start().strip_prefix(':')?.trim_start();
+    if button.split([',', '}']).next()?.trim() != "1" {
+        return None;
+    }
+    ["launcher", "settings", "files", "monitor", "cycle", "logout", "windows",
+     "minimize", "maximize", "close"]
         .into_iter().find(|action| *action == name)
 }
 
@@ -150,14 +157,36 @@ fn load(old: (u64, u64), new: (u64, u64)) -> Option<u64> {
     total.checked_sub(idle)?.checked_mul(100)?.checked_div(total)
 }
 
-fn battery() -> Option<u64> {
+fn battery() -> Option<(u64, bool)> {
     for entry in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
         let path = entry.path();
-        if fs::read_to_string(path.join("type")).unwrap_or_default().trim() == "Battery" {
-            return fs::read_to_string(path.join("capacity")).ok()?.trim().parse().ok();
+        let read = |file: &str| fs::read_to_string(path.join(file)).unwrap_or_default();
+        if read("type").trim() == "Battery" && read("scope").trim() != "Device" {
+            if let Ok(charge) = read("capacity").trim().parse::<u64>() {
+                return Some((charge.min(100), read("status").trim() == "Discharging"));
+            }
         }
     }
     None
+}
+
+fn economical(mode: &str, battery: Option<(u64, bool)>) -> bool {
+    mode == "2" || (mode == "0" && matches!(battery, Some((_, true))))
+}
+
+fn read_cpu() -> Option<(u64, u64)> {
+    let mut line = String::new();
+    BufReader::with_capacity(256, fs::File::open("/proc/stat").ok()?).read_line(&mut line).ok()?;
+    cpu_sample(&line)
+}
+
+fn low_memory(info: &str, already_low: bool) -> bool {
+    // Use reclaimable memory too. Hysteresis prevents flicker near the threshold.
+    let available = info.lines().find_map(|line| {
+        line.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok()
+    });
+    let threshold = if already_low { 768 } else { 384 };
+    available.is_some_and(|kb| kb < threshold * 1024)
 }
 
 fn block(name: &str, text: &str, color: &str) -> String {
@@ -171,6 +200,10 @@ fn status() -> Result<()> {
     let mut clock = String::new();
     let mut displayed = None;
     let mut previous = None;
+    let mut pressure = false;
+    let mut charge = None;
+    let mut last_battery = None;
+    let mut last_slow = None;
     println!(r#"{{"version":1,"click_events":true}}"#);
     println!("[");
     thread::spawn(listen);
@@ -182,13 +215,25 @@ fn status() -> Result<()> {
                 clock = String::from_utf8_lossy(&date.stdout).trim().to_string();
             }
         }
-        let current = fs::read_to_string("/proc/stat").ok().and_then(|s| cpu_sample(&s));
+        let now = std::time::Instant::now();
+        if last_battery.map_or(true, |t| now.duration_since(t) >= Duration::from_secs(30)) {
+            charge = battery();
+            last_battery = Some(now);
+        }
+        let power = fs::read_to_string(rt.join("power")).unwrap_or_default();
+        let slow = economical(power.trim(), charge);
+        if last_slow != Some(slow) {
+            let _ = fs::write(rt.join("slow"), if slow { "1" } else { "0" });
+            last_slow = Some(slow);
+        }
+        let current = read_cpu();
         let cpu = previous.zip(current).and_then(|(old, new)| load(old, new))
             .map(|n| format!("{n}%")).unwrap_or_else(|| "…".into());
         previous = current;
         let mode = fs::read_to_string(rt.join("mode")).unwrap_or_default();
-        let mem = fs::read_to_string("/proc/meminfo").ok()
-            .and_then(|s| used_mib(&s))
+        let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        pressure = low_memory(&info, pressure);
+        let mem = used_mib(&info)
             .map(|m| format!("{:.1} GiB", m as f64 / 1024.0)).unwrap_or_default();
         let mint = "#9ad9bc";
         let normal = "#c0d3d4";
@@ -197,17 +242,21 @@ fn status() -> Result<()> {
             block("files", "Файлы", normal),
             block("windows", "Окна", normal),
             block("cycle", mode.trim(), mint),
-            block("monitor", &format!("CPU {cpu}   {mem}"), normal),
+            block("monitor", &format!("CPU {cpu}   {mem}"), if pressure { "#ff998c" } else { normal }),
         ];
-        if let Some(charge) = battery() {
-            blocks.push(block("monitor", &format!("BAT {charge}%"), normal));
+        if let Some((percent, draining)) = charge {
+            let low = draining && percent <= 15;
+            blocks.push(block("monitor", &format!("BAT {percent}%"), if low { "#ff998c" } else { normal }));
         }
         blocks.push(block("settings", &clock, normal));
         blocks.push(block("logout", "Выход", "#e7be8b"));
+        blocks.push(block("minimize", "−", normal));
+        blocks.push(block("maximize", "□", normal));
+        blocks.push(block("close", "×", "#ffab9d"));
         if writeln!(io::stdout(), "[{}],", blocks.join(",")).is_err() {
             return Ok(());
         }
-        thread::sleep(Duration::from_secs(2));
+        thread::sleep(Duration::from_secs(if slow { 8 } else { 2 }));
     }
 }
 
@@ -235,5 +284,24 @@ mod tests {
         assert_eq!(click_action(r#",{"name": "files","button":1}"#), Some("files"));
         assert_eq!(click_action(r#"{"name":"other"}"#), None);
         assert_eq!(click_action("["), None);
+    }
+    #[test]
+    fn click_controls_need_left_button() {
+        assert_eq!(click_action(r#"{"name":"close", "button":1}"#), Some("close"));
+        assert_eq!(click_action(r#"{"name":"close","button":4}"#), None);
+        assert_eq!(click_action(r#"{"button":10,"name":"maximize"}"#), None);
+        assert_eq!(click_action(r#"{"button":1,"name":"anything"}"#), None);
+    }
+    #[test]
+    fn power_policy_and_memory_thresholds() {
+        assert!(economical("0", Some((88, true))));
+        assert!(!economical("0", Some((88, false))));
+        assert!(!economical("0", None));
+        assert!(economical("2", None));
+        assert!(!economical("1", Some((15, true))));
+        assert!(low_memory("MemAvailable: 100000 kB", false));
+        assert!(low_memory("MemAvailable: 512000 kB", true));
+        assert!(!low_memory("MemAvailable: 512000 kB", false));
+        assert!(!low_memory("MemAvailable: 900000 kB", true));
     }
 }

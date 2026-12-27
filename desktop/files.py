@@ -5,14 +5,12 @@ import stat
 import tempfile
 import time
 
-from gi.repository import Gio, GLib
 from PyQt5.QtCore import QDir, QMimeData, QProcess, QThread, QUrl, Qt, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QKeySequence
 from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
                              QTabWidget, QTreeView, QVBoxLayout, QWidget)
 
-FLAGS = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS
 CUT = "application/x-atom-cut"
 
 
@@ -26,12 +24,15 @@ def child(parent, name):
 
 
 def gio(path):
+    from gi.repository import Gio
     return Gio.File.new_for_path(os.fspath(path))
 
 
 def rename(source, dest):
     # No OVERWRITE and no copy+remove fallback across device boundaries.
-    gio(source).move(gio(dest), FLAGS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE, None, None, None)
+    from gi.repository import Gio
+    flags = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS | Gio.FileCopyFlags.NO_FALLBACK_FOR_MOVE
+    gio(source).move(gio(dest), flags, None, None, None)
 
 
 def copy_entry(source, dest, progress=None):
@@ -43,12 +44,14 @@ def copy_entry(source, dest, progress=None):
         for path in source.iterdir():
             copy_entry(path, dest / path.name, progress)
     elif stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+        from gi.repository import Gio
+        flags = Gio.FileCopyFlags.NOFOLLOW_SYMLINKS
         if progress:
             def report(done, total, _):
                 progress.report(source.name, done, total)
-            gio(source).copy(gio(dest), FLAGS, progress.cancel, report, None)
+            gio(source).copy(gio(dest), flags, progress.cancel, report, None)
         else:
-            gio(source).copy(gio(dest), FLAGS, None, None, None)
+            gio(source).copy(gio(dest), flags, None, None, None)
     else:
         raise ValueError(f"Специальные файлы нельзя копировать: {source.name}")
 
@@ -100,6 +103,7 @@ class Operation(QThread):
         super().__init__(parent)
         self.func = func
         self.error = ""
+        from gi.repository import Gio
         self.cancel = Gio.Cancellable() if copying else None
         self.last_report = 0
 
@@ -115,6 +119,7 @@ class Operation(QThread):
             self.status.emit(f"Копирование · {name[:64]}{size}")
 
     def run(self):
+        from gi.repository import GLib
         try:
             if self.cancel:
                 self.func(self)
@@ -373,6 +378,7 @@ class Files(QWidget):
         src = entries[0]
         name, ok = QInputDialog.getText(self, "Переименовать", "Новое имя", text=src.name)
         if ok and name != src.name:
+            from gi.repository import GLib
             try:
                 rename(src, child(self.current, name))
                 self.note.setText("Новое имя · " + name)

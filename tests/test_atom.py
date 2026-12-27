@@ -13,7 +13,8 @@ from PyQt5.QtCore import Qt, QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
 import atom_profile as p
 import sway_ipc
-from main import Center, Files, QApplication
+from main import Center, QApplication
+from files import Files
 
 app = QApplication(["atom-tests"])
 app.setStyle("Fusion")
@@ -129,7 +130,8 @@ class Profile(Sandbox):
             self.assertIn("exec atom-ui settings", out)
             self.assertIn("Mod1+Shift+Escape exec atom-ui logout", out)
             self.assertIn("gaps inner 12", out)
-            self.assertEqual(out.count("for_window"), 1 + int(m != 1))
+            self.assertIn("border pixel 2", out)
+            self.assertEqual(out.count("for_window"), 2 + int(m != 1))
             self.assertIn(rule, out)
 
     def test_other_session_untouched(self):

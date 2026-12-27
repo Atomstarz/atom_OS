@@ -8,6 +8,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 import atom_profile as profile
 import sway_ipc
+import window_actions as actions
 
 runtime = Path(os.environ["ATOM_RUNTIME"])
 expected = {"atom-settings", "atom-files", "foot"}
@@ -51,6 +52,47 @@ def wait_windows(ids, floating=None):
         time.sleep(.15)
 
 
+def file_window(wm, condition):
+    limit = time.monotonic() + 5
+    while True:
+        candidates = [item for item in actions.leaves(wm.request(sway_ipc.GET_TREE))
+                      if item[0].get("app_id") == "atom-files"]
+        item = candidates[0] if candidates else None
+        if condition(item):
+            return item
+        if time.monotonic() > limit:
+            raise RuntimeError(f"Unexpected files state: {item}")
+        time.sleep(.08)
+
+
+def exercise_controls(tiled):
+    with sway_ipc.session(runtime) as wm:
+        node, space, _ = file_window(wm, bool)
+        number = node["id"]
+        original = actions.rect(node)
+        x, y, width, height = actions.rect(space)
+        def run(action):
+            actions.apply(wm, runtime, action, number=number)
+
+        run("maximize")
+        file_window(wm, lambda item: item and item[2] and item[0]["rect"]["width"] >= width - 8)
+        run("maximize")
+        file_window(wm, lambda item: item and item[2] != tiled and
+                    (tiled or abs(item[0]["rect"]["width"] - original[2]) < 8))
+        if not tiled:
+            run("left")
+            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x) < 8)
+            run("right")
+            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x - width//2) < 8)
+            run("center")
+        run("minimize")
+        file_window(wm, lambda item: item and actions.hidden(item[1]))
+        run("focus")
+        file_window(wm, lambda item: item and not actions.hidden(item[1])
+                    and item[2] != tiled and item[0].get("focused"))
+        print("Window controls OK, tiled =", tiled, flush=True)
+
+
 find_socket()
 subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
@@ -68,17 +110,22 @@ with sway_ipc.session(runtime) as wm:
     wm.command("exec atom-ui files")
     wm.command("exec foot")
 wait_windows(expected, expected)
+exercise_controls(False)
 for mode, floating in [(1, set()), (2, {"atom-settings"}), (0, expected)]:
     subprocess.run(["desktop/atom-ui", "cycle"], check=True, timeout=15)
     if (runtime / "mode").read_text() != profile.MODES[mode] or profile.load()["mode"] != mode:
         raise RuntimeError("Stored mode and bar disagree")
     wait_windows(expected, floating)
+    if mode == 1:
+        exercise_controls(True)
 
 # First use of a different wallpaper must work without pre-rendering all of them.
 cfg = profile.load()
 if (runtime / "scene1.png").exists():
     raise RuntimeError("Unused wallpaper generated on startup")
-profile.save(dict(cfg, scene=1, gap=19), cfg)
+profile.save(dict(cfg, scene=1, gap=19, power=2, welcome=False), cfg)
+if (runtime / "power").read_text() != "2" or "exec atom-ui settings\n" in (runtime / "sway.conf").read_text().split("exec atom-services")[-1]:
+    raise RuntimeError("Failed to apply power and startup preferences")
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
 wait_windows(expected, expected)
@@ -88,6 +135,12 @@ for action in ("launcher", "windows", "monitor", "logout"):
     wait_windows({"atom-" + action})
     with sway_ipc.session(runtime) as wm:
         wm.command(f'[app_id="^atom-{action}$"] kill')
+with sway_ipc.session(runtime) as wm:
+    node, _, _ = file_window(wm, bool)
+    actions.apply(wm, runtime, "close", number=node["id"])
+    file_window(wm, lambda item: not item)
+wait_windows({"atom-settings", "foot"})
+print("Targeted close OK", flush=True)
 with sway_ipc.session(runtime) as wm:
     try:
         wm.command("exit")

@@ -1,9 +1,12 @@
 """Small Linux process and session monitor. Only samples while open."""
 from pathlib import Path
 import shutil
+import time
+import atom_profile as prefs
+import processes
 from PyQt5.QtCore import QThread, QTimer, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                             QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit)
+                             QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QMessageBox)
 
 
 def kib(data):
@@ -15,7 +18,7 @@ def kib(data):
     return result
 
 
-def snapshot(proc=Path("/proc")):
+def snapshot(proc=Path("/proc"), details=False):
     mem = kib((proc/"meminfo").read_text())
     rows = []
     for path in proc.iterdir():
@@ -24,8 +27,11 @@ def snapshot(proc=Path("/proc")):
         try:
             status = (path/"status").read_text(errors="replace")
             name = status.splitlines()[0].partition(":")[2].strip()
-            rss = kib(status).get("VmRSS", 0)
-            rows.append((int(path.name), name, rss))
+            info = kib(status)
+            row = (int(path.name), name, info.get("VmRSS", 0))
+            if details:
+                row += (info.get("VmSwap", 0), processes.proc_stat(path))
+            rows.append(row)
         except (OSError, ValueError, IndexError):
             continue  # process vanished or its information isn't available
     disk = shutil.disk_usage(Path.home())
@@ -37,7 +43,7 @@ class Sampler(QThread):
 
     def run(self):
         try:
-            self.result.emit(snapshot())
+            self.result.emit(snapshot(details=True))
         except (OSError, ValueError) as err:
             self.result.emit(str(err))
 
@@ -47,7 +53,9 @@ class Monitor(QWidget):
         super().__init__()
         self.setObjectName("root")
         self.setWindowTitle("atom   /   Монитор системы")
-        self.resize(690, 520)
+        self.resize(780, 552)
+        self.previous = {}
+        self.last = 0
         self.rows = []
         box = QVBoxLayout(self)
         box.setContentsMargins(20, 18, 20, 16)
@@ -69,8 +77,14 @@ class Monitor(QWidget):
         self.search.setPlaceholderText("Имя процесса или PID")
         self.search.textChanged.connect(self.render)
         box.addWidget(self.search)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["PID", "Процесс", "RAM · МиБ"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["PID", "Процесс", "RAM · МиБ", "Swap · МиБ", "CPU · %", "Nice"])
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setColumnWidth(0, 76)
+        self.table.setColumnWidth(3, 112)
+        self.table.setColumnWidth(5, 65)
+        self.table.horizontalHeaderItem(4).setToolTip("100% = одно полностью занятое ядро. Нужны два замера.")
+        self.table.horizontalHeaderItem(5).setToolTip("Чем больше число, тем ниже приоритет основного потока.")
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -79,7 +93,19 @@ class Monitor(QWidget):
         box.addWidget(self.table)
         self.note = QLabel()
         self.note.setObjectName("dim")
+        self.note.setWordWrap(True)
         box.addWidget(self.note)
+        tools = QHBoxLayout()
+        self.lower = QPushButton("Снизить приоритет")
+        self.lower.clicked.connect(lambda: self.control(True))
+        self.end = QPushButton("Завершить…")
+        self.end.clicked.connect(lambda: self.control(False))
+        tools.addStretch()
+        tools.addWidget(self.lower)
+        tools.addWidget(self.end)
+        box.addLayout(tools)
+        self.table.itemSelectionChanged.connect(self.selection)
+        self.selection()
         self.sampler = Sampler(self)
         self.sampler.result.connect(self.update_data)
         self.timer = QTimer(self)
@@ -89,6 +115,14 @@ class Monitor(QWidget):
         self.sample()
 
     def sample(self):
+        directory = prefs.runtime()
+        try:
+            slow = directory and (directory/"slow").read_text().strip() == "1"
+        except OSError:
+            slow = False
+        interval = 8000 if slow else 3000
+        if self.timer.interval() != interval:
+            self.timer.setInterval(interval)
         if not self.sampler.isRunning():
             self.sampler.start()
 
@@ -96,12 +130,22 @@ class Monitor(QWidget):
         if isinstance(data, str):
             self.summary.setText(data)
             return
-        mem, disk, self.rows = data
+        mem, disk, rows = data
+        now = time.monotonic()
+        stats = {}
+        self.rows = []
+        for pid, name, rss, swap, stat in rows:
+            stats[pid] = stat
+            cpu = processes.usage(self.previous.get(pid), stat, now-self.last)
+            self.rows.append((pid, name, round(rss/1024, 1), round(swap/1024, 1), cpu, stat.nice))
+        self.previous = stats
+        self.last = now
         total = mem.get("MemTotal", 0)
         used = total - mem.get("MemAvailable", 0)
         swap = mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)
         self.summary.setText(f"RAM   {used/2**20:.1f} / {total/2**20:.1f} ГиБ     ·     "
-                             f"Swap   {swap/2**20:.1f} ГиБ     ·     Свободно   {disk.free/2**30:.1f} ГиБ")
+                             f"Доступно   {(total-used)/2**20:.1f} ГиБ     ·     "
+                             f"Swap   {swap/2**20:.1f} ГиБ     ·     Диск свободен   {disk.free/2**30:.1f} ГиБ")
         self.render()
 
     def render(self):
@@ -110,22 +154,70 @@ class Monitor(QWidget):
         filtered = [r for r in self.rows if query in r[1].casefold() or query in str(r[0])]
         scroll = table.verticalScrollBar().value()
         current = table.item(table.currentRow(), 0)
-        pid = current.data(Qt.DisplayRole) if current else None
+        selected = current.data(Qt.UserRole) if current and current.isSelected() else None
         table.setUpdatesEnabled(False)
         table.setSortingEnabled(False)
+        table.blockSignals(True)
         table.clearSelection()
         table.setRowCount(len(filtered))
-        for i, (number, name, rss) in enumerate(filtered):
-            for col, value in enumerate((number, name, round(rss/1024, 1))):
-                item = QTableWidgetItem()
+        restore = None
+        for i, row in enumerate(filtered):
+            pid = row[0]
+            key = (pid, self.previous[pid].start)
+            for col, value in enumerate(row):
+                item = table.item(i, col)
+                if item is None:
+                    item = QTableWidgetItem()
+                    table.setItem(i, col, item)
                 item.setData(Qt.DisplayRole, value)
-                table.setItem(i, col, item)
-            if number == pid:
-                table.selectRow(i)
+                if col == 0:
+                    item.setData(Qt.UserRole, key)
+                    if key == selected:
+                        restore = item
         table.setSortingEnabled(True)
+        if restore:
+            table.selectRow(restore.row())
+        table.blockSignals(False)
+        self.selection()
         table.verticalScrollBar().setValue(scroll)
         table.setUpdatesEnabled(True)
-        self.note.setText(f"Показано {len(filtered)} из {len(self.rows)}   ·   Память процесса по RSS   ·   Обновление раз в 3 с")
+        rate = f"Раз в {self.timer.interval()//1000} с" if self.timer.isActive() else "Пауза"
+        self.note.setText(f"Показано {len(filtered)} из {len(self.rows)}   ·   RAM по RSS   ·   100% CPU = 1 ядро   ·   {rate}")
+
+    def selection(self):
+        enabled = bool(self.table.selectedItems() and prefs.runtime())
+        self.lower.setEnabled(enabled)
+        self.end.setEnabled(enabled)
+
+    def control(self, lower):
+        row = self.table.currentRow()
+        if row < 0 or not self.table.selectedItems():
+            return
+        pid, start = self.table.item(row, 0).data(Qt.UserRole)
+        name = self.table.item(row, 1).text()
+        try:
+            targets = processes.clients(pid, start)
+            if lower:
+                prompt = ("Снизить приоритет основного потока до nice 10? При нагрузке он будет получать меньше "
+                          "процессорного времени. Для возврата приоритета может понадобиться перезапуск.")
+            elif len(targets) > 1:
+                raise ValueError("У программы несколько окон. Выбери нужное на панели «Окна».")
+            elif targets:
+                prompt = "Отправить окну запрос на закрытие?"
+            else:
+                prompt = "Отправить фоновому процессу SIGTERM? Несохранённые данные могут быть потеряны."
+            dialog = QMessageBox(QMessageBox.Question, "Монитор системы", "",
+                                 QMessageBox.Yes | QMessageBox.No, self)
+            dialog.setTextFormat(Qt.PlainText)
+            dialog.setText(f"{name} · PID {pid}\n{prompt}")
+            dialog.setDefaultButton(QMessageBox.No)
+            if dialog.exec_() == QMessageBox.Yes:
+                message = processes.change(pid, start, targets, lower)
+                QMessageBox.information(self, "Монитор системы", message)
+                if self.timer.isActive():
+                    self.sample()
+        except (OSError, ValueError) as err:
+            QMessageBox.warning(self, "Действие отменено", str(err))
 
     def pause(self):
         if self.timer.isActive():
@@ -135,6 +227,7 @@ class Monitor(QWidget):
             self.timer.start()
             self.toggle.setText("Пауза")
             self.sample()
+        self.render()
 
     def closeEvent(self, event):
         self.timer.stop()

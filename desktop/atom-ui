@@ -3,7 +3,13 @@ import os
 import sys
 
 # Neither hotkeys nor session setup need a connection to a display.
-if sys.argv[1:] in (["cycle"], ["prepare"]):
+if len(sys.argv) == 2 and sys.argv[1] in ("minimize", "maximize", "unhide", "close", "left", "right", "center"):
+    import window_actions
+    try:
+        window_actions.perform(sys.argv[1])
+    except (OSError, ValueError) as err:
+        sys.exit(f"Atom: {err}")
+elif sys.argv[1:] in (["cycle"], ["prepare"]):
     import atom_profile
     try:
         if sys.argv[1] == "cycle":

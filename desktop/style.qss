@@ -51,3 +51,7 @@ QMenu::item:selected {background:#2c4542}
 QTabWidget::pane {border:1px solid #29363b}
 QTabBar::tab {background:#121c20;padding:9px 14px;border:0;margin-right:2px}
 QTabBar::tab:selected {background:#243439;color:ACCENT;border-bottom:2px solid ACCENT}
+QFrame#titlebar {background:#1b292e;border-bottom:1px solid #293b40}
+QPushButton#windowAction, QPushButton#closeWindow {padding:0;border:none;border-radius:5px;font-size:18px;background:transparent;color:#c0d3d4}
+QPushButton#windowAction:hover {background:#33464d;color:ACCENT}
+QPushButton#closeWindow:hover {background:#94424a;color:white}

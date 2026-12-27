@@ -224,10 +224,12 @@ class DesktopTest(unittest.TestCase):
 
     def test_monitor_handles_disappearing_processes(self):
         from monitor import Monitor
+        from processes import Stat
         from PyQt5.QtTest import QTest
         from shutil import disk_usage
         with patch("monitor.snapshot", return_value=({"MemTotal": 1024}, disk_usage(self.root),
-                                                    [(17, "foot", 123), (23, "example", 58)])):
+                                                    [(17, "foot", 123, 10, Stat(1,2,3,0)),
+                                                     (23, "example", 58, 0, Stat(1,4,5,0))])):
             view = Monitor()
             self.addCleanup(view.deleteLater)
             view.sampler.wait(3000)

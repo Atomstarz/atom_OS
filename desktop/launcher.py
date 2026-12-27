@@ -4,13 +4,13 @@ import os
 import shutil
 import subprocess
 
-from gi.repository import Gio, GLib
-from PyQt5.QtCore import Qt, QEvent, QProcess, QSize
+from PyQt5.QtCore import Qt, QEvent, QProcess, QSize, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QIcon, QKeySequence
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                              QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut)
 import atom_profile as prefs
 import sway_ipc
+import window_actions
 
 HERE = Path(__file__).resolve().parent
 BUILTINS = (
@@ -43,7 +43,11 @@ def programs():
         if not shutil.which(command[0]) or ("nmtui" in command and not shutil.which("nmtui")):
             continue
         yield name, terms, icon, command
+
+
+def installed():
     # GLib resolves localized names, overrides, Exec field codes and DBus launch.
+    from gi.repository import Gio
     apps = sorted(Gio.AppInfo.get_all(), key=lambda a: a.get_display_name().casefold())
     for app in apps:
         if not app.should_show() or app.get_id() in {"atom-settings.desktop", "foot.desktop"}:
@@ -54,23 +58,38 @@ def programs():
         yield app.get_display_name(), terms, next(iter(names), "application-x-executable"), app
 
 
-def windows(tree, space=""):
-    if tree.get("name") == "__i3_scratch":
-        return
-    if tree.get("type") == "workspace":
-        space = tree.get("name") or ""
-    if (tree.get("app_id") or tree.get("window")) and tree.get("app_id") != "atom-windows":
-        if type(tree.get("id")) is int:
-            title = tree.get("name") or tree.get("app_id") or "Окно"
-            yield f"{space}   /   {title}", tree.get("app_id") or "", "window", tree["id"]
-    for child in tree.get("nodes", []) + tree.get("floating_nodes", []):
-        yield from windows(child, space)
+class Catalog(QThread):
+    ready = pyqtSignal(object)
+
+    def run(self):
+        try:
+            self.ready.emit(list(installed()))
+        except (ImportError, OSError, RuntimeError) as err:
+            self.ready.emit(str(err))
 
 
-def matches(entries, query):
+def windows(tree, include_hidden=False):
+    for node, workspace, _ in window_actions.leaves(tree):
+        app = node.get("app_id") or ""
+        if app in window_actions.POPUPS:
+            continue
+        minimized = window_actions.hidden(workspace)
+        if minimized and not include_hidden:
+            continue
+        label = "Свёрнуто" if minimized else workspace.get("name") or ""
+        title = node.get("name") or app or "Окно"
+        yield f"{label}   /   {title}", app, "minimized" if minimized else "window", node["id"]
+
+
+def search_index(entries):
+    return [(entry[0]+" "+entry[1]).casefold() for entry in entries]
+
+
+def matches(entries, query, index=None):
+    if index is None:
+        index = search_index(entries)
     tokens = query.casefold().split()
-    return [entry for entry in entries if all(
-        term in (entry[0]+" "+entry[1]).casefold() for term in tokens)]
+    return [item for item, text in zip(entries, index) if all(token in text for token in tokens)]
 
 
 class Launcher(QWidget):
@@ -92,6 +111,7 @@ class Launcher(QWidget):
         desc.setObjectName("caption")
         top.addWidget(desc)
         layout.addLayout(top)
+        self.switch = switch
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Найти окно…" if switch else "Найти программу или действие…")
@@ -103,25 +123,72 @@ class Launcher(QWidget):
         self.view.setUniformItemSizes(True)
         self.view.setTextElideMode(Qt.ElideRight)
         layout.addWidget(self.view)
+        if switch:
+            self.resize(624, 490)
+            tools = QHBoxLayout()
+            self.tools = {}
+            for action, label in (("focus", "Открыть"), ("minimize", "Свернуть"), ("maximize", "Развернуть"),
+                                  ("more", "Ещё"), ("close", "Закрыть")):
+                btn = QPushButton(label)
+                btn.clicked.connect(lambda _, cmd=action: self.action(cmd))
+                self.tools[action] = btn
+                tools.addWidget(btn)
+            layout.addLayout(tools)
+            self.view.currentRowChanged.connect(self.selection)
+            self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.view.customContextMenuRequested.connect(self.context)
         self.note = QLabel()
         self.note.setTextFormat(Qt.PlainText)
         self.note.setWordWrap(True)
         self.note.setObjectName("dim")
         layout.addWidget(self.note)
+        self.catalog = None
+        self.loading = False
         if switch:
             if not prefs.runtime():
                 raise ValueError("Список окон доступен внутри Atom.")
             with sway_ipc.session(prefs.runtime()) as wm:
-                self.entries = list(windows(wm.request(sway_ipc.GET_TREE)))
+                self.entries = list(windows(wm.request(sway_ipc.GET_TREE), include_hidden=True))
         else:
             self.entries = list(programs())
+            # Show built-ins and accept typing while GIO reads the desktop files.
+            self.loading = True
+            self.catalog = Catalog(self)
+            self.catalog.ready.connect(self.found)
+            QTimer.singleShot(0, self.start_catalog)
+        self.results = []
+        self.index = search_index(self.entries)
+        self.icons = {}
+        self.default_icon = QIcon(str(HERE/"atom.svg"))
         self.refresh("")
-        self.view.itemClicked.connect(self.activate)
+        if not switch:
+            self.view.itemClicked.connect(self.activate)
         self.view.itemActivated.connect(self.activate)
         self.search.textChanged.connect(self.refresh)
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.close)
         QShortcut(QKeySequence(Qt.Key_Return), self, activated=lambda: self.activate(self.view.currentItem()))
         self.search.setFocus()
+
+    def start_catalog(self):
+        if self.isVisible():
+            self.catalog.start()
+
+    def found(self, apps):
+        self.loading = False
+        if isinstance(apps, str):
+            self.note.setText(apps)
+            return
+        selected = self.view.currentRow()
+        self.entries.extend(apps)
+        self.index.extend(search_index(apps))
+        self.refresh(self.search.text())
+        if selected >= 0:
+            self.view.setCurrentRow(selected)
+
+    def closeEvent(self, event):
+        if self.catalog:
+            self.catalog.wait()
+        event.accept()
 
     def eventFilter(self, source, event):
         if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Down, Qt.Key_Up):
@@ -132,16 +199,51 @@ class Launcher(QWidget):
         return super().eventFilter(source, event)
 
     def refresh(self, query):
+        self.view.setUpdatesEnabled(False)
         self.view.clear()
-        self.results = matches(self.entries, query)
-        default = QIcon(str(HERE/"atom.svg"))
+        self.results = matches(self.entries, query, self.index)
         for title, _, icon, _ in self.results:
-            item = QListWidgetItem(QIcon.fromTheme(icon, default), title)
+            if icon not in self.icons:
+                self.icons[icon] = QIcon.fromTheme(icon, self.default_icon)
+            item = QListWidgetItem(self.icons[icon], title)
             item.setSizeHint(QSize(0, 39))
             self.view.addItem(item)
         self.view.setCurrentRow(0)
+        self.view.setUpdatesEnabled(True)
+        if self.switch:
+            self.selection(self.view.currentRow())
         self.note.setText("↑ ↓   Выбор      Enter   Открыть      Esc   Закрыть" if self.results
-                          else "Ничего не найдено")
+                          else "Загрузка приложений…" if self.loading else "Ничего не найдено")
+
+    def selection(self, row):
+        valid = 0 <= row < len(self.results)
+        hidden = valid and self.results[row][2] == "minimized"
+        self.tools["focus"].setText("Вернуть" if hidden else "Открыть")
+        for key, btn in self.tools.items():
+            btn.setEnabled(valid and (not hidden or key in ("focus", "close")))
+
+    def context(self, position):
+        row = self.view.indexAt(position).row()
+        if row >= 0:
+            self.view.setCurrentRow(row)
+            if self.results[row][2] != "minimized":
+                self.action("more")
+
+    def action(self, action):
+        row = self.view.currentRow()
+        if not 0 <= row < len(self.results):
+            return
+        if action == "more":
+            from titlebar import menu_for
+            menu_for(self, self.action)
+            return
+        target = self.results[row][3]
+        try:
+            window_actions.perform(action, number=target)
+        except (OSError, ValueError) as err:
+            self.note.setText(str(err))
+            return
+        self.close()
 
     def activate(self, item):
         if not item or getattr(self, "launching", False):
@@ -150,14 +252,18 @@ class Launcher(QWidget):
         target = self.results[self.view.row(item)][3]
         try:
             if isinstance(target, int):
-                with sway_ipc.session(prefs.runtime()) as wm:
-                    wm.command(f"[con_id={target}] focus")
+                window_actions.perform("focus", number=target)
             elif isinstance(target, tuple):
                 if not QProcess.startDetached(target[0], list(target[1:])):
                     raise OSError("Не удалось запустить приложение")
-            elif not target.launch([], None):
-                raise OSError("Приложение отклонило запуск")
-        except (OSError, ValueError, GLib.Error) as err:
+            else:
+                from gi.repository import GLib
+                try:
+                    if not target.launch([], None):
+                        raise OSError("Приложение отклонило запуск")
+                except GLib.Error as err:
+                    raise OSError(str(err)) from err
+        except (OSError, ValueError) as err:
             self.launching = False
             self.note.setText(str(err))
         else:

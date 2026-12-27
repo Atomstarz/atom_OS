@@ -62,16 +62,18 @@ def validate_shortcuts(keys):
 
 
 def defaults():
-    return dict(mode=0, gap=12, accent=ACCENTS[0], scene=0,
+    return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
                 keys={k: v[1] for k, v in ACTIONS.items()})
 
 
 def validate(cfg):
     if not isinstance(cfg, dict) or set(cfg) != set(defaults()):
         raise ValueError("Неверный формат профиля Atom")
-    for field, top in (("mode", len(MODES)-1), ("scene", len(SCENES)-1), ("gap", 32)):
+    for field, top in (("mode", len(MODES)-1), ("scene", len(SCENES)-1), ("gap", 32), ("power", 2)):
         if type(cfg[field]) is not int or not 0 <= cfg[field] <= top:
             raise ValueError(f"Недопустимое значение {field}")
+    if type(cfg["welcome"]) is not bool:
+        raise ValueError("Неверная настройка автозапуска")
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
     validate_shortcuts(cfg["keys"])
@@ -95,6 +97,10 @@ def read_profile(path):
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except RecursionError as err:
         raise ValueError("Слишком много уровней вложенности в профиле") from err
+    if isinstance(cfg, dict):
+        # Profiles saved before 0.5 had neither setting.
+        cfg.setdefault("power", 0)
+        cfg.setdefault("welcome", True)
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
     if isinstance(keys, dict) and set(keys) == set(ACTIONS) - {"launcher", "monitor"}:
         # Keep every v0.2 shortcut, even if it already uses a new default key.
@@ -144,7 +150,17 @@ def config(cfg, directory):
         "bindsym --no-repeat Mod1+Shift+Escape exec atom-ui logout",
         "bindsym --no-repeat Mod1+space exec atom-ui launcher",
         "bindsym --no-repeat Mod1+Tab exec atom-ui windows",
-        "bindsym Mod1+F11 fullscreen toggle",
+        "bindsym --no-repeat Mod1+F4 kill",
+        "bindsym --no-repeat Mod1+F9 exec atom-ui minimize",
+        "bindsym --no-repeat Mod1+Shift+F9 exec atom-ui unhide",
+        "bindsym --no-repeat Mod1+F10 exec atom-ui maximize",
+        "bindsym --no-repeat Mod1+F11 fullscreen toggle",
+        "bindsym Mod4+Ctrl+Left resize shrink width 32 px",
+        "bindsym Mod4+Ctrl+Right resize grow width 32 px",
+        "bindsym Mod4+Ctrl+Up resize shrink height 32 px",
+        "bindsym Mod4+Ctrl+Down resize grow height 32 px",
+        "bindsym --no-repeat Mod4+Ctrl+Shift+Left exec atom-ui left",
+        "bindsym --no-repeat Mod4+Ctrl+Shift+Right exec atom-ui right",
         "bindsym Mod4+Up focus up", "bindsym Mod4+Down focus down",
         "bindsym Mod4+Shift+Left move left", "bindsym Mod4+Shift+Right move right",
         "bindsym Mod4+Shift+Up move up", "bindsym Mod4+Shift+Down move down",
@@ -173,13 +189,16 @@ def config(cfg, directory):
     elif cfg["mode"] == 2:
         lines.append('for_window [app_id="^atom-settings$"] floating enable')
     lines.append('for_window [app_id="^atom-(launcher|windows|logout)$"] floating enable, move position center')
+    lines.append('for_window [app_id="^atom-(settings|files|monitor|launcher|windows|logout)$"] border pixel 2')
     lines.extend(["bar {", "    position top", "    height 34",
                   "    status_command atom-session status",
                   "    colors {", "        background #10191d",
                   "        statusline #c0d3d4",
                   f"        focused_workspace {accent} {accent} #132820",
                   "        inactive_workspace #10191d #10191d #93a5aa",
-                  "    }", "}", "exec atom-services", "exec atom-ui settings"])
+                  "    }", "}", "exec atom-services"])
+    if cfg["welcome"]:
+        lines.append("exec atom-ui settings")
     return "\n".join(lines) + "\n"
 
 
@@ -263,6 +282,7 @@ def prepare(cfg, directory):
     ensure_scene(cfg["scene"], directory)
     write(directory / "sway.conf", rendered)
     write(directory / "mode", MODES[cfg["mode"]])
+    write(directory / "power", str(cfg["power"]))
     write(directory / "active.json", encode(cfg))
 
 
@@ -292,6 +312,7 @@ def _save(cfg, previous):
             wm.apply(cfg, change_mode)
             write(directory / "active.json", encode(cfg))
             write(directory / "mode", MODES[cfg["mode"]])
+            write(directory / "power", str(cfg["power"]))
             if previous != cfg:
                 store(cfg, previous)
         except (ValueError, OSError) as exc:
