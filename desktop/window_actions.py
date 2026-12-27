@@ -1,11 +1,12 @@
 """Operations on one leaf of the current Atom compositor. Does not import Qt."""
+import fcntl
 import json
 
 import atom_profile as prefs
 import sway_ipc
 
-WORKSPACES = tuple(f"workspace-{i}" for i in range(1, 5))
-ACTIONS = WORKSPACES + ("minimize", "maximize", "unhide", "close", "left", "right", "center", "float", "focus")
+WORKSPACES = tuple(f"workspace-{i}" for i in range(1, prefs.MAX_DESKS + 1))
+ACTIONS = WORKSPACES + ("pin", "minimize", "maximize", "unhide", "close", "left", "right", "center", "float", "focus")
 POPUPS = {"atom-launcher", "atom-windows", "atom-logout"}
 
 
@@ -53,14 +54,93 @@ def geometry(box):
     return f"resize set width {width} px height {height} px, move absolute position {x} px {y} px"
 
 
+def current_desk(wm):
+    value = next((ws.get("num") for ws in wm.request(sway_ipc.GET_WORKSPACES) if ws.get("focused")), None)
+    if type(value) is not int or value < 1:
+        raise ValueError("Активный рабочий стол недоступен")
+    return value
+
+
+def go(wm, number):
+    if type(number) is not int or not 1 <= number <= prefs.MAX_DESKS:
+        raise ValueError("Неверный номер рабочего стола")
+    wm.command(f"workspace number {number}")
+
+
+def toggle_desktop(wm, directory):
+    # Only restore windows this desktop hid. An independent minimize, a closed
+    # window or a different workspace can never become part of this group.
+    desk = current_desk(wm)
+    tree = wm.request(sway_ipc.GET_TREE)
+    visible, restore = [], []
+    for node, space, floating in leaves(tree):
+        ident = node["id"]
+        marker = directory / f"group-{ident}"
+        if hidden(space):
+            try:
+                owner, focus, full = marker.read_text().split()
+            except (FileNotFoundError, ValueError):
+                continue
+            if owner == str(desk):
+                restore.append((focus == "1", ident, full == "1"))
+        elif space.get("num") == desk and node.get("app_id") not in POPUPS and not node.get("sticky"):
+            visible.append((node, floating))
+    if restore:
+        for _, ident, full in sorted(restore):
+            restore_window(wm, directory, ident)
+            if full:
+                wm.command(f"[con_id={ident}] fullscreen enable")
+    else:
+        for node, floating in visible:
+            minimize_window(wm, directory, node, floating, group=desk)
+
+
+def minimize_window(wm, directory, node, floating, group=None):
+    ident = node["id"]
+    marker = directory / f"group-{ident}"
+    tiled = directory / f"tiled-{ident}"
+    if group is not None:
+        focus = int(bool(node.get("focused")))
+        full = int(bool(node.get("fullscreen_mode")))
+        prefs.write(marker, f"{group} {focus} {full}")
+    else:
+        marker.unlink(missing_ok=True)
+    if not floating:
+        prefs.write(tiled, "1")
+    else:
+        tiled.unlink(missing_ok=True)
+    wm.command(f"[con_id={ident}] fullscreen disable, move scratchpad")
+
+
+def restore_window(wm, directory, ident):
+    prefix = f"[con_id={ident}] "
+    tiled = directory / f"tiled-{ident}"
+    wm.command(prefix + "move container to workspace current")
+    if tiled.exists():
+        wm.command(prefix + "floating disable")
+        tiled.unlink(missing_ok=True)
+    (directory / f"group-{ident}").unlink(missing_ok=True)
+    wm.command(prefix + "focus")
+
+
 def apply(wm, directory, action, number=None, pid=None):
+    if action == "desktop":
+        with (directory / "desktop.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            toggle_desktop(wm, directory)
+        return
+    if action == "go":
+        go(wm, number)
+        return
+    if action == "back":
+        wm.command("workspace back_and_forth")
+        return
     if action not in ACTIONS:
         raise ValueError("Неизвестное действие")
     node, space, floating = target(wm.request(sway_ipc.GET_TREE), action, number, pid)
     ident = node["id"]
     prefix = f"[con_id={ident}] "
     state = directory / f"size-{ident}.json"
-    tiled = directory / f"tiled-{ident}"
     popup = node.get("app_id") in POPUPS
 
     if action == "close":
@@ -70,29 +150,28 @@ def apply(wm, directory, action, number=None, pid=None):
     if hidden(space):
         if action not in ("unhide", "focus"):
             raise ValueError("Сначала восстанови окно")
-        wm.command(prefix + "move container to workspace current")
-        if tiled.exists():
-            wm.command(prefix + "floating disable")
-            tiled.unlink(missing_ok=True)
-        wm.command(prefix + "focus")
+        restore_window(wm, directory, ident)
         return
     if action == "focus":
         wm.command(prefix + "focus")
         return
     if popup:
         raise ValueError("Это служебное окно. Закрой его клавишей Esc.")
+    if action == "pin":
+        if node.get("sticky"):
+            wm.command(prefix + "sticky disable")
+        else:
+            wm.command(prefix + "fullscreen disable, floating enable, sticky enable")
+        return
     if action in WORKSPACES:
-        wm.command(prefix + "move container to workspace number " + action[-1])
+        unpin = "sticky disable, " if node.get("sticky") else ""
+        wm.command(prefix + unpin + "move container to workspace number " + action[-1])
         return
     if action == "minimize":
-        if not floating:
-            prefs.write(tiled, "1")
-        else:
-            tiled.unlink(missing_ok=True)
-        wm.command(prefix + "fullscreen disable, move scratchpad")
+        minimize_window(wm, directory, node, floating)
         return
     if action == "float":
-        wm.command(prefix + "fullscreen disable, floating toggle")
+        wm.command(prefix + "fullscreen disable, sticky disable, floating toggle")
         state.unlink(missing_ok=True)
         return
     if action == "center":

@@ -24,6 +24,41 @@ ACTIONS = {
 }
 
 
+# Additional letter shortcuts are opt-in. The letter is a suggestion when
+# enabling one. Fixed function keys can be switched off independently.
+OPTIONAL = {
+    "windows": ("Список окон и столов", "W", "exec atom-ui windows"),
+    "desktop": ("Показать стол / вернуть окна", "D", "exec atom-ui desktop"),
+    "back": ("Предыдущий рабочий стол", "B", "workspace back_and_forth"),
+    "minimize": ("Свернуть окно", "N", "exec atom-ui minimize"),
+    "unhide": ("Вернуть свёрнутое окно", "U", "exec atom-ui unhide"),
+    "maximize": ("Развернуть или вернуть размер", "X", "exec atom-ui maximize"),
+    "fullscreen": ("Полный экран", "E", "fullscreen toggle"),
+    "left": ("Левая половина экрана", "H", "exec atom-ui left"),
+    "right": ("Правая половина экрана", "J", "exec atom-ui right"),
+    "center": ("Окно по центру", "C", "exec atom-ui center"),
+    "pin": ("На всех столах / открепить", "I", "exec atom-ui pin"),
+}
+BINDINGS = {**ACTIONS, **OPTIONAL}
+MAX_DESKS = 9
+
+
+def desk_name(cfg, number):
+    label = cfg["names"].get(str(number), "").strip()
+    return f"{number} · {label}" if label else str(number)
+
+
+def binding_preset(current, modifier):
+    """Preserve all existing letter shortcuts, including custom ones."""
+    result = dict(current)
+    for action, (_, letter, _) in OPTIONAL.items():
+        key = shortcut(modifier, letter)
+        if result[action] == "Off" and key not in result.values():
+            result[action] = key
+    validate_shortcuts(result)
+    return result
+
+
 # Bare letters retain the Alt bindings stored in 0.2 and 0.3 profiles.
 MODIFIERS = {
     "Alt": "Mod1", "Super": "Mod4", "Ctrl+Alt": "Ctrl+Mod1",
@@ -49,7 +84,7 @@ def split_shortcut(value):
 
 
 def validate_shortcuts(keys):
-    if not isinstance(keys, dict) or set(keys) != set(ACTIONS):
+    if not isinstance(keys, dict) or set(keys) != set(BINDINGS):
         raise ValueError("Неверный список действий")
     used = {}
     for action, value in keys.items():
@@ -57,13 +92,15 @@ def validate_shortcuts(keys):
             continue
         binding = split_shortcut(value)
         if binding in used:
-            raise ValueError("Занято · " + ACTIONS[used[binding]][0] + " и " + ACTIONS[action][0])
+            raise ValueError("Занято · " + BINDINGS[used[binding]][0] + " и " + BINDINGS[action][0])
         used[binding] = action
 
 
 def defaults():
     return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
-                keys={k: v[1] for k, v in ACTIONS.items()})
+                desks=4, names={str(i): "" for i in range(1, MAX_DESKS+1)},
+                fixed=True, letters=True, hover=False, drag="Alt",
+                keys={k: ("Off" if k in OPTIONAL else v[1]) for k, v in BINDINGS.items()})
 
 
 def validate(cfg):
@@ -72,8 +109,17 @@ def validate(cfg):
     for field, top in (("mode", len(MODES)-1), ("scene", len(SCENES)-1), ("gap", 32), ("power", 2)):
         if type(cfg[field]) is not int or not 0 <= cfg[field] <= top:
             raise ValueError(f"Недопустимое значение {field}")
-    if type(cfg["welcome"]) is not bool:
-        raise ValueError("Неверная настройка автозапуска")
+    if any(type(cfg[field]) is not bool for field in ("welcome", "fixed", "letters", "hover")):
+        raise ValueError("Неверный переключатель в профиле")
+    if type(cfg["desks"]) is not int or not 1 <= cfg["desks"] <= MAX_DESKS:
+        raise ValueError("Неверное количество рабочих столов")
+    if cfg["drag"] not in ("Alt", "Super"):
+        raise ValueError("Неверная клавиша для мыши")
+    names = cfg["names"]
+    if not isinstance(names, dict) or names.keys() != defaults()["names"].keys() or any(
+            not isinstance(name, str) or len(name) > 24 or (name and not name.isprintable())
+            for name in names.values()):
+        raise ValueError("Название рабочего стола должно содержать до 24 печатных символов")
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
     validate_shortcuts(cfg["keys"])
@@ -101,8 +147,13 @@ def read_profile(path):
         # Profiles saved before 0.5 had neither setting.
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
+        initial = defaults()
+        for field in ("desks", "names", "fixed", "letters", "hover", "drag"):
+            cfg.setdefault(field, initial[field])
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
-    if isinstance(keys, dict) and set(keys) == set(ACTIONS) - {"launcher", "monitor"}:
+    if isinstance(keys, dict) and set(keys) in (set(ACTIONS), set(ACTIONS) - {"launcher", "monitor"}):
+        keys.update(dict.fromkeys(OPTIONAL, "Off"))
+    if isinstance(keys, dict) and set(keys) == set(BINDINGS) - {"launcher", "monitor"}:
         # Keep every v0.2 shortcut, even if it already uses a new default key.
         for action in ("launcher", "monitor"):
             prefer = ACTIONS[action][1]
@@ -138,8 +189,9 @@ def config(cfg, directory):
     login = os.getenv("ATOM_KIND") == "login"
     lines = [
         "# Atom • generated for this session",
-        "xwayland enable" if login else "xwayland disable", "font pango:Sans 10", "focus_follows_mouse no",
-        "floating_modifier Mod1 normal", "default_border normal 2",
+        "xwayland enable" if login else "xwayland disable", "font pango:Sans 10",
+        "focus_follows_mouse " + ("yes" if cfg["hover"] else "no"),
+        f"floating_modifier {MODIFIERS[cfg['drag']]} normal", "default_border normal 2",
         "default_floating_border normal 2", "title_align center",
         "input type:keyboard xkb_layout us,ru",
         "input type:keyboard xkb_options grp:ctrl_space_toggle",
@@ -149,24 +201,30 @@ def config(cfg, directory):
         f"output * bg {directory}/scene{cfg['scene']}.png fill",
         "bindsym --no-repeat Mod1+Shift+Escape exec atom-ui logout",
         "bindsym --no-repeat Mod1+space exec atom-ui launcher",
-        "bindsym --no-repeat Mod1+Tab exec atom-ui windows",
-        "bindsym --no-repeat Mod1+F4 kill",
-        "bindsym --no-repeat Mod1+F9 exec atom-ui minimize",
-        "bindsym --no-repeat Mod1+Shift+F9 exec atom-ui unhide",
-        "bindsym --no-repeat Mod1+F10 exec atom-ui maximize",
-        "bindsym --no-repeat Mod1+F11 fullscreen toggle",
-        "bindsym Mod4+Ctrl+Left resize shrink width 32 px",
-        "bindsym Mod4+Ctrl+Right resize grow width 32 px",
-        "bindsym Mod4+Ctrl+Up resize shrink height 32 px",
-        "bindsym Mod4+Ctrl+Down resize grow height 32 px",
-        "bindsym --no-repeat Mod4+Ctrl+Shift+Left exec atom-ui left",
-        "bindsym --no-repeat Mod4+Ctrl+Shift+Right exec atom-ui right",
-        "bindsym Mod4+Up focus up", "bindsym Mod4+Down focus down",
-        "bindsym Mod4+Shift+Left move left", "bindsym Mod4+Shift+Right move right",
-        "bindsym Mod4+Shift+Up move up", "bindsym Mod4+Shift+Down move down",
         "bindsym Mod1+Return exec foot",
-        "bindsym Mod4+Left focus left", "bindsym Mod4+Right focus right",
     ]
+    if cfg["fixed"]:
+        lines.extend([
+            "bindsym --no-repeat Mod1+Tab exec atom-ui windows",
+            "bindsym --no-repeat Mod1+F4 kill",
+            "bindsym --no-repeat Mod1+F9 exec atom-ui minimize",
+            "bindsym --no-repeat Mod1+Shift+F9 exec atom-ui unhide",
+            "bindsym --no-repeat Mod1+F10 exec atom-ui maximize",
+            "bindsym --no-repeat Mod1+F11 fullscreen toggle",
+            "bindsym Mod4+Ctrl+Left resize shrink width 32 px",
+            "bindsym Mod4+Ctrl+Right resize grow width 32 px",
+            "bindsym Mod4+Ctrl+Up resize shrink height 32 px",
+            "bindsym Mod4+Ctrl+Down resize grow height 32 px",
+            "bindsym --no-repeat Mod4+Ctrl+Shift+Left exec atom-ui left",
+            "bindsym --no-repeat Mod4+Ctrl+Shift+Right exec atom-ui right",
+            "bindsym Mod4+Up focus up", "bindsym Mod4+Down focus down",
+            "bindsym Mod4+Shift+Left move left", "bindsym Mod4+Shift+Right move right",
+            "bindsym Mod4+Shift+Up move up", "bindsym Mod4+Shift+Down move down",
+            "bindsym Mod4+Left focus left", "bindsym Mod4+Right focus right",
+        ])
+        for i in range(1, cfg["desks"]+1):
+            lines.extend([f"bindsym Mod1+{i} workspace number {i}",
+                          f"bindsym Mod1+Shift+{i} move container to workspace number {i}"])
     if login:
         lines.extend([
             "bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
@@ -176,14 +234,11 @@ def config(cfg, directory):
         ])
         if not Path("/etc/atom-live").exists():
             lines.append("bindsym --no-repeat --to-code Mod4+l exec swaylock -c 10191d")
-    for action, (_, _, command) in ACTIONS.items():
+    for action, (_, _, command) in BINDINGS.items():
         binding = cfg["keys"][action]
-        if binding != "Off":
+        if cfg["letters"] and binding != "Off":
             mod, letter = split_shortcut(binding)
             lines.append(f"bindsym --no-repeat --to-code {MODIFIERS[mod]}+{letter.lower()} {command}")
-    for i in range(1, 5):
-        lines.extend([f"bindsym Mod1+{i} workspace number {i}",
-                      f"bindsym Mod1+Shift+{i} move container to workspace number {i}"])
     if cfg["mode"] == 0:
         lines.append("for_window [all] floating enable")
     elif cfg["mode"] == 2:
@@ -237,10 +292,11 @@ def merge(base, local, latest):
             raise ValueError("Этот параметр изменён в двух окнах")
         return ours
 
-    result = {k: take(base[k], local[k], latest[k]) for k in base if k != "keys"}
-    result["keys"] = {
-        k: take(base["keys"][k], local["keys"][k], latest["keys"][k]) for k in ACTIONS
-    }
+    result = {k: take(base[k], local[k], latest[k]) for k in base if k not in ("keys", "names")}
+    for field in ("keys", "names"):
+        result[field] = {
+            k: take(base[field][k], local[field][k], latest[field][k]) for k in base[field]
+        }
     return validate(result)
 
 
@@ -301,7 +357,7 @@ def _save(cfg, previous):
     with sway_ipc.session(directory) as wm:
         active = read_profile(directory / "active.json")
         if active == cfg:
-            if previous != cfg:
+            if previous != cfg or not profile_path().exists():
                 store(cfg, previous)
             return
         ensure_scene(cfg["scene"], directory)

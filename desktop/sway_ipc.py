@@ -9,7 +9,7 @@ import struct
 # sway-ipc(7): six magic bytes, then two native-endian u32s without alignment.
 HEADER = struct.Struct("=6sII")
 MAGIC = b"i3-ipc"
-COMMAND, GET_TREE, GET_VERSION = 0, 4, 7
+COMMAND, GET_WORKSPACES, GET_TREE, GET_VERSION = 0, 1, 4, 7
 MAX_REPLY = 32 * 1024 * 1024
 
 
@@ -70,7 +70,7 @@ def layout_commands(tree, mode):
         node, floating = pending.pop()
         if not isinstance(node, dict):
             raise ValueError("Некорректное дерево окон Sway")
-        if node.get("name") == "__i3_scratch":
+        if node.get("name") == "__i3_scratch" or node.get("sticky"):
             continue
         app_id = node.get("app_id")
         con = node.get("id")

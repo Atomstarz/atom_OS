@@ -55,3 +55,7 @@ QFrame#titlebar {background:#1b292e;border-bottom:1px solid #293b40}
 QPushButton#windowAction, QPushButton#closeWindow {padding:0;border:none;border-radius:5px;font-size:18px;background:transparent;color:#c0d3d4}
 QPushButton#windowAction:hover {background:#33464d;color:ACCENT}
 QPushButton#closeWindow:hover {background:#94424a;color:white}
+QPushButton#desk {padding:2px 6px; min-height:32px; border-radius:7px; color:#c7d7d9}
+QPushButton#desk[current="true"] {border-color:ACCENT; color:ACCENT; background:#243439}
+QPushButton#desk:hover, QPushButton#desk:pressed {background:#354a4e; border-color:ACCENT}
+QLineEdit#deskName {background:#111b20; padding:8px}

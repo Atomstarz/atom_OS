@@ -88,6 +88,23 @@ def check(iso, efi):
                         else:
                             raise RuntimeError(f"Files did not {phase} in {name}")
 
+                    # Open the workspace picker, enter an empty desk, and go back.
+                    for phase, keys, marker, visible in (("windows", "alt-tab", "0f181c", True),
+                                                          ("empty", "ctrl-2", "151e22", False),
+                                                          ("back", "alt-1", "151e22", True)):
+                        command("sendkey " + keys)
+                        shot = shots / f"{name}-{phase}.ppm"
+                        end = time.monotonic() + 30
+                        while time.monotonic() < end and vm.poll() is None:
+                            time.sleep(2)
+                            command(f"screendump {shot}")
+                            pixels = shot.read_bytes().count(bytes.fromhex(marker))
+                            print(name, phase, pixels, flush=True)
+                            if (visible and pixels > 5000) or (not visible and pixels < 500):
+                                break
+                        else:
+                            raise RuntimeError(f"Workspace step failed: {phase} in {name}")
+
                     # Exercise the unprivileged Live user's normal shutdown path.
                     # Only the VM receives these keys. Cancel has initial focus.
                     command("sendkey alt-shift-esc")

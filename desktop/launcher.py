@@ -4,10 +4,10 @@ import os
 import shutil
 import subprocess
 
-from PyQt5.QtCore import Qt, QEvent, QProcess, QSize, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QIcon, QKeySequence
+from PyQt5.QtCore import Qt, QEvent, QProcess, QSize, QThread, QTimer, QMimeData, pyqtSignal
+from PyQt5.QtGui import QIcon, QKeySequence, QDrag
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                             QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut)
+                             QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut, QGridLayout, QSizePolicy)
 import atom_profile as prefs
 import sway_ipc
 import window_actions
@@ -18,7 +18,8 @@ BUILTINS = (
     ("Файлы", "files папки", "system-file-manager", ("atom-ui", "files")),
     ("Настройки", "settings клавиши оформление", "preferences-system", ("atom-ui", "settings")),
     ("Монитор системы", "monitor процессы память cpu", "utilities-system-monitor", ("atom-ui", "monitor")),
-    ("Окна", "windows переключить", "preferences-system-windows", ("atom-ui", "windows")),
+    ("Рабочие столы и управление", "setup настроить управление", "preferences-desktop", ("atom-ui", "setup")),
+    ("Окна", "windows переключить столы", "preferences-system-windows", ("atom-ui", "windows")),
     ("Звук", "audio volume микрофон", "audio-volume-high", ("pavucontrol",)),
     ("Сеть и Wi-Fi", "network интернет", "network-wireless", ("foot", "nmtui")),
     ("Последнее уведомление", "mako история", "dialog-information", ("makoctl", "restore")),
@@ -68,7 +69,7 @@ class Catalog(QThread):
             self.ready.emit(str(err))
 
 
-def windows(tree, include_hidden=False):
+def windows(tree, include_hidden=False, cfg=None):
     for node, workspace, _ in window_actions.leaves(tree):
         app = node.get("app_id") or ""
         if app in window_actions.POPUPS:
@@ -77,6 +78,10 @@ def windows(tree, include_hidden=False):
         if minimized and not include_hidden:
             continue
         label = "Свёрнуто" if minimized else workspace.get("name") or ""
+        if not minimized and cfg and type(workspace.get("num")) is int and workspace["num"] > 0:
+            label = prefs.desk_name(cfg, workspace["num"])
+        if not minimized and node.get("sticky"):
+            label = "Все столы"
         title = node.get("name") or app or "Окно"
         yield f"{label}   /   {title}", app, "minimized" if minimized else "window", node["id"]
 
@@ -92,8 +97,68 @@ def matches(entries, query, index=None):
     return [item for item, text in zip(entries, index) if all(token in text for token in tokens)]
 
 
+class WindowList(QListWidget):
+    """Offer container IDs only inside this switcher. Never accept external drops."""
+    mime = "application/x-atom-window-id"
+
+    def startDrag(self, supported):
+        item = self.currentItem()
+        if not item or item.data(Qt.UserRole) is None:
+            return
+        data = QMimeData()
+        data.setData(self.mime, str(item.data(Qt.UserRole)).encode())
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        drag.setPixmap(self.viewport().grab(self.visualItemRect(item)))
+        drag.exec_(Qt.MoveAction)
+
+
+class DeskButton(QPushButton):
+    moved = pyqtSignal(int)
+
+    def __init__(self, number, name, count, current, view):
+        super().__init__()
+        self.view = view
+        self.setObjectName("desk")
+        self.setProperty("current", current)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setMinimumWidth(48)
+        self.caption = f"{number}  {name}" if name else f"Стол {number}"
+        self.count = f"  ·  {count}"
+        self.setAcceptDrops(True)
+        self.setAccessibleName(self.caption + f", открыто окон {count}")
+        self.setToolTip(f"{self.caption} · окон {count}\nЩелчок — перейти. Перетащи сюда окно, чтобы перенести его.")
+        self.setFixedHeight(39)
+
+    def resizeEvent(self, event):
+        available = self.width() - self.fontMetrics().horizontalAdvance(self.count) - 18
+        label = self.fontMetrics().elidedText(self.caption, Qt.ElideRight, max(1, available))
+        self.setText((label+self.count).replace("&", "&&"))
+        super().resizeEvent(event)
+
+    def accepts(self, event):
+        item = self.view.currentItem()
+        return (event.source() is self.view and item is not None and item.data(Qt.UserRole) is not None
+                and bytes(event.mimeData().data(self.view.mime)) == str(item.data(Qt.UserRole)).encode())
+
+    def dragEnterEvent(self, event):
+        if self.accepts(event):
+            self.setDown(True)
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.setDown(False)
+        event.accept()
+
+    def dropEvent(self, event):
+        self.setDown(False)
+        if self.accepts(event):
+            event.acceptProposedAction()
+            self.moved.emit(self.view.currentItem().data(Qt.UserRole))
+
+
 class Launcher(QWidget):
-    def __init__(self, switch=False):
+    def __init__(self, switch=False, cfg=None):
         super().__init__()
         self.setObjectName("root")
         self.setWindowTitle("atom   /   " + ("Окна" if switch else "Приложения"))
@@ -112,19 +177,28 @@ class Launcher(QWidget):
         top.addWidget(desc)
         layout.addLayout(top)
         self.switch = switch
+        self.view = WindowList() if switch else QListWidget()
+        if switch:
+            if not prefs.runtime():
+                raise ValueError("Список окон доступен внутри Atom.")
+            with sway_ipc.session(prefs.runtime()) as wm:
+                tree = wm.request(sway_ipc.GET_TREE)
+            cfg = cfg or prefs.load()
+            self.entries = list(windows(tree, include_hidden=True, cfg=cfg))
+            self.workspace_controls(layout, top, tree, cfg)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Найти окно…" if switch else "Найти программу или действие…")
         self.search.installEventFilter(self)
         layout.addWidget(self.search)
-        self.view = QListWidget()
         self.view.setIconSize(QSize(21, 21))
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.view.setUniformItemSizes(True)
         self.view.setTextElideMode(Qt.ElideRight)
         layout.addWidget(self.view)
         if switch:
-            self.resize(624, 490)
+            self.view.setDragEnabled(True)
+            self.resize(674, 525 + (cfg["desks"]-1)//4*42)
             tools = QHBoxLayout()
             self.tools = {}
             for action, label in (("focus", "Открыть"), ("minimize", "Свернуть"), ("maximize", "Развернуть"),
@@ -144,12 +218,7 @@ class Launcher(QWidget):
         layout.addWidget(self.note)
         self.catalog = None
         self.loading = False
-        if switch:
-            if not prefs.runtime():
-                raise ValueError("Список окон доступен внутри Atom.")
-            with sway_ipc.session(prefs.runtime()) as wm:
-                self.entries = list(windows(wm.request(sway_ipc.GET_TREE), include_hidden=True))
-        else:
+        if not switch:
             self.entries = list(programs())
             # Show built-ins and accept typing while GIO reads the desktop files.
             self.loading = True
@@ -168,6 +237,50 @@ class Launcher(QWidget):
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.close)
         QShortcut(QKeySequence(Qt.Key_Return), self, activated=lambda: self.activate(self.view.currentItem()))
         self.search.setFocus()
+
+    def workspace_controls(self, layout, top, tree, cfg):
+        current = None
+        counts = {}
+        for node, space, _ in window_actions.leaves(tree):
+            n = space.get("num")
+            if node.get("focused"):
+                current = n
+            if node.get("app_id") not in window_actions.POPUPS and not node.get("sticky"):
+                counts[n] = counts.get(n, 0) + 1
+        for title, action in (("Назад", "back"), ("Показать стол / вернуть", "desktop")):
+            control = QPushButton(title)
+            control.setToolTip("Перейти на предыдущий рабочий стол" if action == "back" else
+                               "Свернуть окна этого стола или вернуть свёрнутую группу")
+            control.clicked.connect(lambda _, cmd=action: self.navigate(cmd))
+            top.addWidget(control)
+        self.desks = {}
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        total = cfg["desks"]
+        columns = total if total <= 4 else (3 if total in (5, 6, 9) else 4)
+        for i in range(total):
+            n = i+1
+            button = DeskButton(n, cfg["names"][str(n)].strip(), counts.get(n, 0), n == current, self.view)
+            button.clicked.connect(lambda _, dest=n: self.navigate("go", dest))
+            button.moved.connect(lambda ident, dest=n: self.navigate(f"workspace-{dest}", ident))
+            self.desks[n] = button
+            grid.addWidget(button, i//columns, i%columns)
+            QShortcut(QKeySequence(f"Ctrl+{n}"), self, activated=button.click)
+            QShortcut(QKeySequence(f"Ctrl+Shift+{n}"), self, activated=lambda dest=n: self.move_selected(dest))
+        layout.addLayout(grid)
+
+    def move_selected(self, dest):
+        item = self.view.currentItem()
+        if item and item.data(Qt.UserRole) is not None:
+            self.navigate(f"workspace-{dest}", item.data(Qt.UserRole))
+
+    def navigate(self, action, number=None):
+        try:
+            window_actions.perform(action, number=number)
+        except (OSError, ValueError) as err:
+            self.note.setText(str(err))
+            return
+        self.close()
 
     def start_catalog(self):
         if self.isVisible():
@@ -202,18 +315,23 @@ class Launcher(QWidget):
         self.view.setUpdatesEnabled(False)
         self.view.clear()
         self.results = matches(self.entries, query, self.index)
-        for title, _, icon, _ in self.results:
+        for title, _, icon, target in self.results:
             if icon not in self.icons:
                 self.icons[icon] = QIcon.fromTheme(icon, self.default_icon)
             item = QListWidgetItem(self.icons[icon], title)
+            if self.switch and icon != "minimized":
+                item.setData(Qt.UserRole, target)
             item.setSizeHint(QSize(0, 39))
             self.view.addItem(item)
         self.view.setCurrentRow(0)
         self.view.setUpdatesEnabled(True)
         if self.switch:
             self.selection(self.view.currentRow())
-        self.note.setText("↑ ↓   Выбор      Enter   Открыть      Esc   Закрыть" if self.results
-                          else "Загрузка приложений…" if self.loading else "Ничего не найдено")
+        if self.results:
+            self.note.setText("Перетащи окно на стол    ·    Ctrl + цифра   Перейти    ·    Enter   Открыть"
+                              if self.switch else "↑ ↓   Выбор      Enter   Открыть      Esc   Закрыть")
+        else:
+            self.note.setText("Загрузка приложений…" if self.loading else "Ничего не найдено")
 
     def selection(self, row):
         valid = 0 <= row < len(self.results)
@@ -237,13 +355,7 @@ class Launcher(QWidget):
             from titlebar import menu_for
             menu_for(self, self.action)
             return
-        target = self.results[row][3]
-        try:
-            window_actions.perform(action, number=target)
-        except (OSError, ValueError) as err:
-            self.note.setText(str(err))
-            return
-        self.close()
+        self.navigate(action, self.results[row][3])
 
     def activate(self, item):
         if not item or getattr(self, "launching", False):

@@ -95,6 +95,42 @@ def exercise_controls(tiled):
         print("Window controls OK, tiled =", tiled, flush=True)
 
 
+def exercise_desks(tiled):
+    with sway_ipc.session(runtime) as wm:
+        home = actions.current_desk(wm)
+        node, _, _ = file_window(wm, bool)
+        ident = node["id"]
+        # An individually hidden client must stay hidden across both operations.
+        actions.apply(wm, runtime, "minimize", ident)
+        actions.apply(wm, runtime, "desktop")
+        hidden_apps = {n.get("app_id") for n, space, _ in actions.leaves(wm.request(sway_ipc.GET_TREE))
+                       if actions.hidden(space)}
+        if not expected <= hidden_apps:
+            raise RuntimeError(f"Show desktop missed a client: {hidden_apps}")
+        actions.apply(wm, runtime, "desktop")
+        file_window(wm, lambda item: item and actions.hidden(item[1]))
+        visible = {n.get("app_id") for n, space, _ in actions.leaves(wm.request(sway_ipc.GET_TREE))
+                   if not actions.hidden(space)}
+        if not {"atom-settings", "foot"} <= visible:
+            raise RuntimeError(f"Group not restored: {visible}")
+        actions.apply(wm, runtime, "focus", ident)
+        file_window(wm, lambda item: item and item[2] != tiled and not actions.hidden(item[1]))
+        if not tiled:
+            actions.apply(wm, runtime, "pin", ident)
+            file_window(wm, lambda item: item and item[0].get("sticky"))
+            actions.apply(wm, runtime, "go", 4)
+            file_window(wm, lambda item: item and item[1]["num"] == 4)
+            actions.apply(wm, runtime, "desktop")
+            file_window(wm, lambda item: item and item[0].get("sticky") and not actions.hidden(item[1]))
+            actions.apply(wm, runtime, "pin", ident)
+            actions.apply(wm, runtime, "back")
+            if actions.current_desk(wm) != home:
+                raise RuntimeError("Return to previous workspace failed")
+            actions.apply(wm, runtime, "workspace-" + str(home), ident)
+            file_window(wm, lambda item: item and item[1]["num"] == home and not item[0].get("sticky"))
+        print("Workspace controls OK, tiled =", tiled, flush=True)
+
+
 find_socket()
 subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
@@ -105,14 +141,20 @@ original = profile.load()
 custom = dict(original, keys=dict(original["keys"], files="Super+T", terminal="Ctrl+Alt+T",
                                  monitor="Ctrl+Super+M", cycle="Alt+Shift+T", close="Super+Shift+T",
                                  float="Off"))
+custom.update(drag="Super", hover=True, desks=9,
+              keys=profile.binding_preset(custom["keys"], "Ctrl+Alt"))
 profile.save(custom, original)
 subprocess.run(["sway", "-C", "-c", str(runtime / "sway.conf")], check=True, timeout=15)
-profile.save(original, custom)
+mouse = dict(custom, letters=False, fixed=False)
+profile.save(mouse, custom)
+subprocess.run(["sway", "-C", "-c", str(runtime / "sway.conf")], check=True, timeout=15)
+profile.save(original, mouse)
 with sway_ipc.session(runtime) as wm:
     wm.command("exec atom-ui files")
     wm.command("exec foot")
 wait_windows(expected, expected)
 exercise_controls(False)
+exercise_desks(False)
 for mode, floating in [(1, set()), (2, {"atom-settings"}), (0, expected)]:
     subprocess.run(["desktop/atom-ui", "cycle"], check=True, timeout=15)
     if (runtime / "mode").read_text() != profile.MODES[mode] or profile.load()["mode"] != mode:
@@ -120,6 +162,7 @@ for mode, floating in [(1, set()), (2, {"atom-settings"}), (0, expected)]:
     wait_windows(expected, floating)
     if mode == 1:
         exercise_controls(True)
+        exercise_desks(True)
 
 # First use of a different wallpaper must work without pre-rendering all of them.
 cfg = profile.load()

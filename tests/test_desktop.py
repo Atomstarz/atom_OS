@@ -34,13 +34,15 @@ class DesktopTest(unittest.TestCase):
 
     def test_existing_shortcuts_are_not_rebound(self):
         old = p.defaults()
+        for key in p.OPTIONAL:
+            del old["keys"][key]
         del old["keys"]["monitor"], old["keys"]["launcher"]
         old["keys"].update(terminal="R", files="P")
         p.write(p.profile_path(), json.dumps(old))
         cfg = p.load()
         for action, key in old["keys"].items():
             self.assertEqual(cfg["keys"][action], key)
-        self.assertEqual(len(set(cfg["keys"].values())), len(p.ACTIONS))
+        self.assertEqual(len(set(cfg["keys"].values()) - {"Off"}), len(p.ACTIONS))
         self.assertEqual(json.loads(p.profile_path().read_text()), old)
 
     def test_native_config(self):

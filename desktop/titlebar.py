@@ -4,6 +4,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QMenu, QToolTip
 from PyQt5.QtGui import QCursor
 
+import atom_profile as prefs
 import window_actions
 
 
@@ -12,11 +13,16 @@ def menu_for(parent, callback):
     for label, action in (("Свободное окно / сетка", "float"), ("По центру", "center"),
                           ("Левая половина", "left"), ("Правая половина", "right"),
                           ("Развернуть / вернуть размер", "maximize"), ("Свернуть", "minimize"),
-                          ("Закрыть", "close")):
+                          ("На всех столах / открепить", "pin"), ("Закрыть", "close")):
         menu.addAction(label).triggered.connect(lambda _, cmd=action: callback(cmd))
     spaces = menu.addMenu("Переместить на рабочий стол")
-    for number, action in enumerate(window_actions.WORKSPACES, 1):
-        spaces.addAction(str(number)).triggered.connect(lambda _, cmd=action: callback(cmd))
+    try:
+        cfg = prefs.load()
+    except (OSError, ValueError):
+        cfg = prefs.defaults()
+    for number, action in enumerate(window_actions.WORKSPACES[:cfg["desks"]], 1):
+        label = prefs.desk_name(cfg, number).replace("&", "&&")
+        spaces.addAction(label).triggered.connect(lambda _, cmd=action: callback(cmd))
     menu.exec_(QCursor.pos())
     menu.deleteLater()
 
@@ -38,8 +44,8 @@ class TitleBar(QFrame):
         title.setObjectName("caption")
         layout.addWidget(title, 1)
         if not popup:
-            self.add_button(layout, "−", "Свернуть · Alt + F9", lambda: self.run("minimize"))
-            self.add_button(layout, "□", "Развернуть или вернуть размер · Alt + F10", lambda: self.run("maximize"))
+            self.add_button(layout, "−", "Свернуть", lambda: self.run("minimize"))
+            self.add_button(layout, "□", "Развернуть или вернуть размер", lambda: self.run("maximize"))
         self.add_button(layout, "×", "Закрыть", owner.close, True)
 
     def add_button(self, layout, label, name, fn, close=False):

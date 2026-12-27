@@ -8,7 +8,7 @@ import sys
 from PyQt5.QtCore import Qt, QSize, QFileSystemWatcher, QTimer, QThread, QProcess, QTranslator, QLibraryInfo
 from PyQt5.QtGui import QIcon, QPixmap, QPainter
 from PyQt5.QtSvg import QSvgRenderer
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox,
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox, QGridLayout, QLineEdit,
                              QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                              QScrollArea, QSlider, QStackedWidget,
                              QVBoxLayout, QWidget)
@@ -16,12 +16,14 @@ import atom_profile as prefs
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
-NAMES = ("Окна", "Оформление", "Горячие клавиши", "Система")
+NAMES = ("Окна", "Оформление", "Горячие клавиши", "Система", "Рабочие столы")
+SETUP = NAMES.index("Рабочие столы")
 SYMBOLS = (
     '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16m0-8h9"/>',
     '<path d="M12 3a9 9 0 0 0 0 18h1a2 2 0 0 0 2-2c0-1-2-2-1-3 1-2 7 0 7-5a9 9 0 0 0-9-8Z"/><circle cx="7" cy="12" r="1"/><circle cx="11" cy="8" r="1"/><circle cx="16" cy="9" r="1"/>',
     '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8"/>',
     '<rect x="2" y="3" width="20" height="15" rx="3"/><path d="M8 21h8m-4-3v3M5 11h3l2-4 3 7 2-4h4"/>',
+    '<rect x="3" y="4" width="8" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="14" width="8" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/>',
 )
 
 
@@ -91,8 +93,9 @@ class ApplyJob(QThread):
 
 
 class Center(QWidget):
-    def __init__(self, cfg):
+    def __init__(self, cfg, setup=False):
         super().__init__()
+        self.first = setup and not prefs.profile_path().exists() and not prefs.temporary_profile()
         self.cfg = copy.deepcopy(cfg)
         self.committed = copy.deepcopy(cfg)
         self.job = None
@@ -128,7 +131,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.5.0", "caption")
+        self.version = text("  ATOM   /   0.6.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -137,7 +140,7 @@ class Center(QWidget):
             column.addWidget(text("Временный профиль · Настройки сбросятся при выходе. "
                                   "Основной профиль не изменён. Файлы сохраняются как обычно.", "hint", True))
         column.addWidget(self.stack, 1)
-        for build in (self.windows, self.appearance, self.keys, self.system):
+        for build in (self.windows, self.appearance, self.keys, self.system, self.desktops):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -157,7 +160,7 @@ class Center(QWidget):
         self.factory.setToolTip("Вернуть начальные настройки всех разделов")
         column.addLayout(line(self.message, None, self.factory, self.undo, self.commit))
         self.reset(cfg)
-        self.select(0)
+        self.select(SETUP if setup else 0)
         self.watcher = QFileSystemWatcher(self)
         # A profile is replaced atomically. Watch its directory, not the old inode.
         parent = prefs.profile_path().parent
@@ -289,15 +292,105 @@ class Center(QWidget):
             row.addWidget(b)
         box.addLayout(row)
 
+    def desktops(self, box):
+        box.addWidget(text("Настрой Atom под себя" if self.first else "Рабочие столы", "h1"))
+        if Path("/etc/atom-live").exists():
+            box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
+        box.addWidget(text("Всё можно изменить позже. Настройки относятся только к твоему профилю Atom.", "dim", True))
+        frame, content = card()
+        self.layout_mode = QComboBox()
+        self.layout_mode.setAccessibleName("Размещение окон")
+        self.layout_mode.addItems(prefs.MODES)
+        self.layout_mode.activated[int].connect(lambda n: self.change("mode", n))
+        self.desk_count = QComboBox()
+        self.desk_count.setAccessibleName("Количество рабочих столов")
+        self.desk_count.addItems([str(i) for i in range(1, prefs.MAX_DESKS+1)])
+        self.desk_count.activated[int].connect(lambda i: self.change("desks", i+1))
+        content.addLayout(line(text("Окна", "label"), self.layout_mode, None, text("Столы", "label"), self.desk_count))
+        self.layout_note = text("", "dim", True)
+        content.addWidget(self.layout_note)
+        grid = QGridLayout()
+        self.names = {}
+        for i in range(prefs.MAX_DESKS):
+            key = str(i+1)
+            edit = QLineEdit()
+            edit.setObjectName("deskName")
+            edit.setMaxLength(24)
+            edit.setPlaceholderText("Стол " + key)
+            edit.setAccessibleName("Название стола " + key)
+            edit.textEdited.connect(lambda value, k=key: self.rename_desk(k, value))
+            grid.addWidget(edit, i//3, i%3)
+            self.names[key] = edit
+        content.addLayout(grid)
+        content.addWidget(text("Впиши названия, например «Код» или «Игры». В меню «Окна» "
+                               "перетаскивай окна на кнопки столов. Уменьшение числа столов не закрывает приложения.", "dim", True))
+        box.addWidget(frame)
+        frame, content = card()
+        self.drag = QComboBox()
+        self.drag.addItems(["Alt", "Super"])
+        self.drag.setAccessibleName("Клавиша для перетаскивания")
+        self.drag.activated[str].connect(lambda name: self.change("drag", name))
+        content.addLayout(line(text("Клавиша для мыши", "label"), None, self.drag))
+        content.addWidget(text("Удерживай её и тяни плавающее окно. Левая кнопка перемещает, правая меняет размер.", "dim", True))
+        self.hover = QCheckBox("Активировать окно при наведении мыши")
+        self.hover.clicked.connect(lambda on: self.change("hover", on))
+        content.addWidget(self.hover)
+        self.fixed = QCheckBox("Стандартные сочетания для окон и столов")
+        self.fixed.clicked.connect(lambda on: self.change("fixed", on))
+        content.addWidget(self.fixed)
+        content.addWidget(text("Alt + Tab, Alt + F4, F9–F11 с Alt, цифры с Alt и стрелки с Super. "
+                               "В окне KDE часть сочетаний может перехватывать Plasma.", "dim", True))
+        self.letters = QCheckBox("Включить буквенные сочетания")
+        self.letters.clicked.connect(lambda on: self.change("letters", on))
+        content.addWidget(self.letters)
+        content.addLayout(line(button("Только мышь", self.mouse_only),
+                               button("Дополнить клавиши", self.extend_keys),
+                               button("Настроить", lambda: self.select(2)), None))
+        self.input_note = text("", "hint", True)
+        content.addWidget(self.input_note)
+        content.addWidget(text("Для доступа к приложениям, терминалу и выходу всегда остаются "
+                               "Alt + Space, Alt + Enter и Alt + Shift + Esc.", "dim", True))
+        box.addWidget(frame)
+        self.start_center = QCheckBox("Открывать настройки при входе в Atom")
+        self.start_center.clicked.connect(lambda on: self.change("welcome", on))
+        box.addWidget(self.start_center)
+
+    def rename_desk(self, key, value):
+        if value and not value.isprintable():
+            self.names[key].setText(self.cfg["names"][key])
+            self.message.setText("Убери управляющие символы из названия")
+            return
+        self.cfg["names"][key] = value
+        self.update_state()
+
+    def mouse_only(self):
+        self.reset(dict(self.cfg, fixed=False, letters=False))
+
+    def extend_keys(self):
+        keys = prefs.binding_preset(self.cfg["keys"], "Ctrl+Alt")
+        self.reset(dict(self.cfg, letters=True, keys=keys))
+        self.select(2)
+
     def keys(self, box):
         box.addWidget(text("Горячие клавиши", "h1"))
         box.addWidget(text("Выбери модификатор и букву для каждого действия. "
                            "Сочетания работают в обеих раскладках. Во вложенном окне KDE может перехватить клавиши.",
                            "dim", True))
+        self.enable_letters = QCheckBox("Включить буквенные сочетания")
+        self.enable_letters.clicked.connect(lambda on: self.change("letters", on))
+        box.addWidget(self.enable_letters)
         self.combos = {}
         self.modifiers = {}
         frame, content = card()
-        for action, (title, _, _) in prefs.ACTIONS.items():
+        content.addLayout(line(text("Основные действия", "label"), None,
+                               button("Вернуть стандартные", self.default_keys)))
+        for action, (title, _, _) in prefs.BINDINGS.items():
+            if action == "windows":
+                box.addWidget(frame)
+                frame, content = card()
+                content.addLayout(line(text("Окна и столы", "label"), None, button("Дополнить", self.extend_keys)))
+                content.addWidget(text("«Дополнить» назначает свободные сочетания Ctrl + Alt с буквами. "
+                                       "Твои назначения сохранятся. Нажми «Отменить», чтобы вернуть прошлые настройки.", "dim", True))
             mods = QComboBox()
             for group in prefs.MODIFIERS:
                 mods.addItem(group.replace("+", " + "), group)
@@ -312,16 +405,17 @@ class Center(QWidget):
             self.modifiers[action] = mods
             content.addLayout(line(text(title, "", True), None, mods, combo))
         box.addWidget(frame)
+        box.addWidget(text("Стандартные сочетания можно отключить в разделе «Рабочие столы».", "label", True))
         box.addWidget(text("Alt + F9   ·   Свернуть       Alt + Shift + F9   ·   Вернуть       Alt + F10   ·   Развернуть", "dim", True))
         box.addWidget(text("Alt + F11   ·   Полный экран       Alt + F4   ·   Закрыть. Внутри KDE используй × на панели Atom.", "dim", True))
         box.addWidget(text("Ctrl + Super + стрелки   ·   Размер       Добавь Shift к ← или →, чтобы занять половину экрана.", "dim", True))
-        box.addWidget(text("Alt + 1…4   ·   Рабочие пространства       Alt + Enter   ·   Терминал", "dim", True))
+        box.addWidget(text("Alt + цифра   ·   Рабочий стол       Alt + Enter   ·   Терминал", "dim", True))
         box.addWidget(text("Super + стрелки   ·   Выбрать окно       Super + Shift + стрелки   ·   Передвинуть", "dim", True))
         box.addWidget(text("Alt + Space   ·   Приложения       Alt + Tab   ·   Окна       Alt + Shift + Esc   ·   Выход", "hint", True))
 
     def system(self, box):
         box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.5.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.6.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -354,8 +448,8 @@ class Center(QWidget):
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(path)
         box.addWidget(text("Alt + Space открывает меню приложений внутри Atom. "
-                           "Переключай окна через Alt + Tab. Настройки Atom не меняют раскладку KDE.", "dim", True))
-        box.addWidget(text("Alt + перетаскивание левой кнопкой мыши перемещает плавающие окна. "
+                           "Выбирай окно на панели «Окна». Настройки Atom не меняют раскладку KDE.", "dim", True))
+        box.addWidget(text("Клавиша для перемещения окон выбирается в разделе «Рабочие столы». "
                            "Правая кнопка меняет их размер.", "dim", True))
 
     def diagnose(self):
@@ -373,10 +467,13 @@ class Center(QWidget):
         self.doctor.deleteLater()
         self.doctor = None
 
+    def default_keys(self):
+        self.reset(dict(self.cfg, fixed=True, letters=True, keys=prefs.defaults()["keys"]))
+
     def show_key(self, action):
         value = self.cfg["keys"][action]
         if value == "Off":
-            mod, letter = "Off", prefs.ACTIONS[action][1]
+            mod, letter = "Off", prefs.BINDINGS[action][1]
         else:
             mod, letter = prefs.split_shortcut(value)
         control = self.modifiers[action]
@@ -420,6 +517,8 @@ class Center(QWidget):
     def reset(self, cfg):
         self.cfg.update(copy.deepcopy(cfg))
         self.slider.setValue(self.cfg["gap"])
+        for key, edit in self.names.items():
+            edit.setText(self.cfg["names"][key])
         for action in self.combos:
             self.show_key(action)
         style(self.cfg)
@@ -428,6 +527,20 @@ class Center(QWidget):
 
     def update_state(self):
         mode = self.cfg["mode"]
+        self.layout_mode.setCurrentIndex(mode)
+        self.desk_count.setCurrentIndex(self.cfg["desks"]-1)
+        for key, edit in self.names.items():
+            edit.setVisible(int(key) <= self.cfg["desks"])
+        self.drag.setCurrentText(self.cfg["drag"])
+        self.hover.setChecked(self.cfg["hover"])
+        self.fixed.setChecked(self.cfg["fixed"])
+        self.letters.setChecked(self.cfg["letters"])
+        self.enable_letters.setChecked(self.cfg["letters"])
+        self.start_center.setChecked(self.cfg["welcome"])
+        count = sum(key != "Off" for key in self.cfg["keys"].values())
+        self.input_note.setText(f"Назначено {count} из {len(prefs.BINDINGS)} буквенных сочетаний. "
+                                + ("Мышь работает в любом режиме." if self.cfg["letters"] else
+                                   "Сочетания отключены, назначения сохранены."))
         self.power.setCurrentIndex(self.cfg["power"])
         self.welcome.setChecked(self.cfg["welcome"])
         self.modes.button(mode).setChecked(True)
@@ -437,6 +550,9 @@ class Center(QWidget):
             "Тайлинг. Окна делят доступное место. В предпросмотре перетащи одно на другое, чтобы поменять их местами.",
             "Гибридный режим. Терминал и файлы занимают сетку. Окно настроек свободно перемещается поверх них.",
         )[mode])
+        self.layout_note.setText(("Окна можно свободно двигать и накладывать друг на друга.",
+                                  "Окна автоматически делят экран без перекрытий.",
+                                  "Настройки свободно перемещаются поверх сетки остальных окон.")[mode])
         self.counter.setText(f"{self.cfg['gap']} px")
         self.slider.setEnabled(mode != 0)
         if self.demo.last_mode != mode:
@@ -465,9 +581,11 @@ class Center(QWidget):
                 self.commit.setEnabled(False)
                 return
         self.undo.setEnabled(dirty)
-        self.commit.setEnabled(dirty or pending)
+        self.commit.setEnabled(dirty or pending or self.first)
         if pending:
             self.message.setText("В сеансе другие настройки")
+        elif self.first:
+            self.message.setText("Нажми «Применить», чтобы сохранить свой выбор." if prefs.runtime() else "Сохрани свой выбор для первого входа.")
         else:
             self.message.setText("Есть изменения" if dirty else ("Сеанс Atom" if prefs.runtime() else "Локальный профиль"))
 
@@ -488,6 +606,7 @@ class Center(QWidget):
             QMessageBox.warning(self, "Не удалось сохранить", str(err))
             return
         self.committed = copy.deepcopy(self.cfg)
+        self.first = False
         self.update_state()
         self.message.setText("Сохранено для Atom")
 
@@ -501,6 +620,7 @@ class Center(QWidget):
             QMessageBox.warning(self, "Не удалось применить", job.error)
             return
         self.committed = job.draft
+        self.first = False
         self.update_state()
         self.message.setText("Применено")
         self.sync()
@@ -520,6 +640,9 @@ class Center(QWidget):
 
 def main(argv):
     action = argv[0] if argv else "settings"
+    setup = action == "setup"
+    if setup:
+        action = "settings"
     if action not in ("settings", "files", "launcher", "windows", "logout", "monitor"):
         return 2
     try:
@@ -537,7 +660,7 @@ def main(argv):
         style(cfg)
         if action in ("launcher", "windows", "logout"):
             from launcher import Launcher, ExitDialog
-            window = ExitDialog() if action == "logout" else Launcher(action == "windows")
+            window = ExitDialog() if action == "logout" else Launcher(action == "windows", cfg)
         elif action == "monitor":
             from monitor import Monitor
             window = Monitor()
@@ -545,7 +668,8 @@ def main(argv):
             from files import Files
             window = Files()
         else:
-            window = Center(cfg)
+            first = prefs.runtime() and not prefs.profile_path().exists() and not prefs.temporary_profile()
+            window = Center(cfg, setup=bool(setup or first))
         if prefs.runtime():
             from titlebar import TitleBar
             window.layout().setMenuBar(TitleBar(window, action in ("launcher", "windows", "logout")))

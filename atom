@@ -5,7 +5,7 @@ export ATOM_ROOT="$root"
 case "${1:-settings}" in
   start) exec /usr/bin/python3 -I "$root/desktop/start.py" source ;;
   install) exec /usr/bin/python3 -I "$root/desktop/start.py" install ;;
-  settings|files|launcher|monitor|windows|logout) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
+  settings|setup|files|launcher|monitor|windows|logout) exec "$root/desktop/atom-ui" "${1:-settings}" ;;
   bench) shift; exec /usr/bin/python3 "$root/desktop/bench.py" "$@" ;;
   doctor|restore) exec /usr/bin/python3 "$root/desktop/maintenance.py" "$@" ;;
   package) exec "$root/packaging/build-deb" ;;
@@ -21,5 +21,5 @@ case "${1:-settings}" in
     cd "$root"
     QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests -v
     cargo test --offline --locked ;;
-  *) echo "Использование: ./atom [start|install|safe|settings|files|launcher|monitor|session|package|doctor|bench|restore|test]" >&2; exit 2 ;;
+  *) echo "Использование: ./atom [start|install|safe|settings|setup|files|launcher|monitor|session|package|doctor|bench|restore|test]" >&2; exit 2 ;;
 esac

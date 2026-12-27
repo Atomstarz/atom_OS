@@ -114,7 +114,8 @@ class Playground(QWidget):
         p.setFont(QFont("DejaVu Sans", 8, QFont.Bold))
         p.drawText(12, 15, "atom")
         p.setFont(QFont("DejaVu Sans", 8))
-        p.drawText(65, 15, "1    2    3    4")
+        if not self.closed:
+            p.drawText(65, 15, "   ".join(str(i) for i in range(1, self.cfg["desks"]+1)))
         p.setPen(QColor("#c7d7d9"))
         p.drawText(self.width()-110, 15, "Предпросмотр")
         order = self.visible_order()

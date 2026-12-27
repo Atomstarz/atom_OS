@@ -71,7 +71,7 @@ mksquashfs /image /iso/live/filesystem.squashfs -noappend -no-progress -comp zst
 cat >/iso/boot/grub/grub.cfg <<'GRUB'
 set timeout=3
 set default=0
-menuentry 'Atom Desktop 0.5   /   Debian 13 Live' {
+menuentry 'Atom Desktop 0.6   /   Debian 13 Live' {
     linux /live/vmlinuz boot=live components console=ttyS0,115200 console=tty0
     initrd /live/initrd.img
 }
