@@ -44,6 +44,21 @@ OPTIONAL = {
 }
 BINDINGS = {**ACTIONS, **OPTIONAL}
 MAX_DESKS = 9
+PANEL_ITEMS = {
+    "files": "Файлы", "windows": "Окна", "controls": "Центр", "profiles": "Профили",
+    "cycle": "Режим окон", "stats": "CPU и память", "date": "Дата", "buttons": "Кнопки окон",
+}
+
+
+def default_panel():
+    return dict.fromkeys(PANEL_ITEMS, True) | {"bottom": False, "compact": False}
+
+
+def validate_panel(panel):
+    if (not isinstance(panel, dict) or set(panel) != set(default_panel())
+            or any(type(v) is not bool for v in panel.values())):
+        raise ValueError("Неверные параметры панели.")
+
 
 
 def desk_name(cfg, number):
@@ -101,7 +116,7 @@ def validate_shortcuts(keys):
 
 def defaults():
     return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
-                startup=[], placement={}, quiet=None, pause_monitor=False, desks=4,
+                startup=[], placement={}, panel=default_panel(), quiet=None, pause_monitor=False, desks=4,
                 names={str(i): "" for i in range(1, MAX_DESKS+1)},
                 fixed=True, letters=True, hover=False, drag="Alt",
                 keys={k: ("Off" if k in OPTIONAL else v[1]) for k, v in BINDINGS.items()})
@@ -162,6 +177,7 @@ def validate(cfg):
         raise ValueError("Неизвестный цвет")
     validate_startup(cfg["startup"])
     validate_placement(cfg["placement"])
+    validate_panel(cfg["panel"])
     if cfg["quiet"] is not None and type(cfg["quiet"]) is not bool:
         raise ValueError("Неверный режим уведомлений")
     validate_shortcuts(cfg["keys"])
@@ -190,7 +206,7 @@ def read_profile(path):
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
         initial = defaults()
-        for field in ("placement", "pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
+        for field in ("panel", "placement", "pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
     if isinstance(keys, dict):
@@ -298,7 +314,9 @@ def config(cfg, directory):
         lines.append('for_window [app_id="^atom-settings$"] floating enable')
     lines.append('for_window [app_id="^atom-(launcher|windows|logout|controls)$"] floating enable, move position center')
     lines.append('for_window [app_id="^atom-(settings|files|apps|profiles|monitor|launcher|windows|logout|controls)$"] border pixel 2')
-    lines.extend(["bar {", "    position top", "    height 34",
+    position = "bottom" if cfg["panel"]["bottom"] else "top"
+    height = 28 if cfg["panel"]["compact"] else 34
+    lines.extend(["bar {", f"    position {position}", f"    height {height}",
                   "    status_command atom-session status",
                   "    colors {", "        background #10191d",
                   "        statusline #c0d3d4",
@@ -353,8 +371,8 @@ def merge(base, local, latest):
             raise ValueError("Этот параметр изменён в двух окнах")
         return ours
 
-    result = {k: take(base[k], local[k], latest[k]) for k in base if k not in ("keys", "names")}
-    for field in ("keys", "names"):
+    result = {k: take(base[k], local[k], latest[k]) for k in base if k not in ("keys", "names", "panel")}
+    for field in ("keys", "names", "panel"):
         result[field] = {
             k: take(base[field][k], local[field][k], latest[field][k]) for k in base[field]
         }
@@ -394,12 +412,22 @@ def prepare_session(directory, temporary=False):
     return reason
 
 
+def publish_panel(cfg, directory):
+    # Publish a single snapshot to the Rust status reader. Keep mode and power
+    # available to earlier session tools and existing diagnostics.
+    mode = MODES[cfg["mode"]]
+    power = str(cfg["power"])
+    hidden = " ".join(key for key in PANEL_ITEMS if not cfg["panel"][key])
+    write(directory / "mode", mode)
+    write(directory / "power", power)
+    write(directory / "panel", f"{mode}\n{power}\n{hidden}\n")
+
+
 def prepare(cfg, directory):
     rendered = config(cfg, directory)
     ensure_scene(cfg["scene"], directory)
     write(directory / "sway.conf", rendered)
-    write(directory / "mode", MODES[cfg["mode"]])
-    write(directory / "power", str(cfg["power"]))
+    publish_panel(cfg, directory)
     write(directory / "active.json", encode(cfg))
 
 
@@ -430,8 +458,7 @@ def _save(cfg, previous, *, persist=True):
             write(directory / "sway.conf", config(cfg, directory))
             wm.apply(cfg, change_mode)
             write(directory / "active.json", encode(cfg))
-            write(directory / "mode", MODES[cfg["mode"]])
-            write(directory / "power", str(cfg["power"]))
+            publish_panel(cfg, directory)
             if persist and previous != cfg:
                 store(cfg, previous)
         except (ValueError, OSError) as exc:

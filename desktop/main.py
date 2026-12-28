@@ -132,7 +132,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.11.0", "caption")
+        self.version = text("  ATOM   /   0.12.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -262,7 +262,8 @@ class Center(QWidget):
             self.message.setText("Ошибка запуска · " + name)
 
     def appearance(self, box):
-        box.addWidget(text("Оформление", "h1"))
+        box.addLayout(line(text("Оформление", "h1"), None,
+                           button("Настроить панель", self.edit_panel)))
         box.addWidget(text("Акцент меняет цвет элементов Atom, рамку активного окна и панель Sway.", "dim", True))
         self.colors = []
         row = QHBoxLayout()
@@ -292,6 +293,12 @@ class Center(QWidget):
             self.scenes.addButton(b, i)
             row.addWidget(b)
         box.addLayout(row)
+
+    def edit_panel(self):
+        from panel import edit
+        result = edit(self, self.cfg)
+        if result is not None:
+            self.change("panel", result)
 
     def desktops(self, box):
         box.addWidget(text("Настрой Atom под себя" if self.first else "Рабочие столы", "h1"))
@@ -408,7 +415,7 @@ class Center(QWidget):
     def system(self, box):
         box.addLayout(line(text("Система", "h1"), None,
                            button("Профили", lambda: self.start_tool("profiles"))))
-        box.addWidget(text("Atom Desktop   /   0.11.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.12.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),

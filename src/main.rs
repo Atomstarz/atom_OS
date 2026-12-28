@@ -195,6 +195,64 @@ fn block(name: &str, text: &str, color: &str) -> String {
     format!(r##"{{"name":"{name}","full_text":" {safe} ","color":"{color}","separator":false,"separator_block_width":8}}"##)
 }
 
+// The Python writer replaces all three lines together after a successful reload.
+// The hidden names only control visibility. They never become click commands.
+struct Panel<'a> {
+    mode: &'a str,
+    power: &'a str,
+    hidden: &'a str,
+}
+
+impl<'a> Panel<'a> {
+    fn parse(raw: &'a str) -> Self {
+        let mut lines = raw.lines();
+        Self {
+            mode: lines.next().unwrap_or("Окна"),
+            power: lines.next().unwrap_or("0"),
+            hidden: lines.next().unwrap_or(""),
+        }
+    }
+
+    fn show(&self, name: &str) -> bool {
+        !self.hidden.split_ascii_whitespace().any(|key| key == name)
+    }
+
+    fn blocks(&self, clock: &str, usage: &str, pressure: bool, charge: Option<(u64, bool)>) -> Vec<String> {
+        let mint = "#9ad9bc";
+        let normal = "#c0d3d4";
+        let alert = "#ff998c";
+        let mut blocks = vec![block("launcher", "atom  ▾", mint)];
+        for (key, title, color) in [
+            ("files", "Файлы", normal),
+            ("windows", "Окна", normal),
+            ("controls", "Центр", mint),
+            ("profiles", "Профили", normal),
+            ("cycle", self.mode, mint),
+        ] {
+            if self.show(key) {
+                blocks.push(block(key, title, color));
+            }
+        }
+        if self.show("stats") {
+            blocks.push(block("monitor", usage, if pressure { alert } else { normal }));
+        } else if pressure {
+            blocks.push(block("monitor", "Мало памяти", alert));
+        }
+        if let Some((percent, draining)) = charge {
+            let low = draining && percent <= 15;
+            blocks.push(block("monitor", &format!("BAT {percent}%"), if low { alert } else { normal }));
+        }
+        blocks.push(block("settings", clock, normal));
+        blocks.push(block("logout", "Выход", "#e7be8b"));
+        if self.show("buttons") {
+            blocks.push(block("minimize", "−", normal));
+            blocks.push(block("maximize", "□", normal));
+            blocks.push(block("close", "×", "#ffab9d"));
+        }
+        blocks
+    }
+}
+
 fn status() -> Result<()> {
     let rt = PathBuf::from(env::var("ATOM_RUNTIME")?);
     let mut clock = String::new();
@@ -209,9 +267,13 @@ fn status() -> Result<()> {
     thread::spawn(listen);
     loop {
         let minute = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() / 60;
-        if displayed != Some(minute) {
-            displayed = Some(minute);
-            if let Ok(date) = Command::new("date").arg("+%d.%m   %H:%M").output() {
+        let raw = fs::read_to_string(rt.join("panel")).unwrap_or_default();
+        let panel = Panel::parse(&raw);
+        let date_visible = panel.show("date");
+        if displayed != Some((minute, date_visible)) {
+            let format = if date_visible { "+%d.%m   %H:%M" } else { "+%H:%M" };
+            if let Ok(date) = Command::new("date").arg(format).output() {
+                displayed = Some((minute, date_visible));
                 clock = String::from_utf8_lossy(&date.stdout).trim().to_string();
             }
         }
@@ -220,41 +282,26 @@ fn status() -> Result<()> {
             charge = battery();
             last_battery = Some(now);
         }
-        let power = fs::read_to_string(rt.join("power")).unwrap_or_default();
-        let slow = economical(power.trim(), charge);
+        let slow = economical(panel.power, charge);
         if last_slow != Some(slow) {
             let _ = fs::write(rt.join("slow"), if slow { "1" } else { "0" });
             last_slow = Some(slow);
         }
-        let current = read_cpu();
-        let cpu = previous.zip(current).and_then(|(old, new)| load(old, new))
-            .map(|n| format!("{n}%")).unwrap_or_else(|| "…".into());
-        previous = current;
-        let mode = fs::read_to_string(rt.join("mode")).unwrap_or_default();
         let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
         pressure = low_memory(&info, pressure);
-        let mem = used_mib(&info)
-            .map(|m| format!("{:.1} GiB", m as f64 / 1024.0)).unwrap_or_default();
-        let mint = "#9ad9bc";
-        let normal = "#c0d3d4";
-        let mut blocks = vec![
-            block("launcher", "atom  ▾", mint),
-            block("files", "Файлы", normal),
-            block("windows", "Окна", normal),
-            block("controls", "Центр", mint),
-            block("profiles", "Профили", normal),
-            block("cycle", mode.trim(), mint),
-            block("monitor", &format!("CPU {cpu}   {mem}"), if pressure { "#ff998c" } else { normal }),
-        ];
-        if let Some((percent, draining)) = charge {
-            let low = draining && percent <= 15;
-            blocks.push(block("monitor", &format!("BAT {percent}%"), if low { "#ff998c" } else { normal }));
-        }
-        blocks.push(block("settings", &clock, normal));
-        blocks.push(block("logout", "Выход", "#e7be8b"));
-        blocks.push(block("minimize", "−", normal));
-        blocks.push(block("maximize", "□", normal));
-        blocks.push(block("close", "×", "#ffab9d"));
+        let usage = if panel.show("stats") {
+            let current = read_cpu();
+            let cpu = previous.zip(current).and_then(|(old, new)| load(old, new))
+                .map(|n| format!("{n}%")).unwrap_or_else(|| "…".into());
+            previous = current;
+            let mem = used_mib(&info)
+                .map(|m| format!("{:.1} GiB", m as f64 / 1024.0)).unwrap_or_default();
+            format!("CPU {cpu}   {mem}")
+        } else {
+            previous = None;
+            String::new()
+        };
+        let blocks = panel.blocks(&clock, &usage, pressure, charge);
         if writeln!(io::stdout(), "[{}],", blocks.join(",")).is_err() {
             return Ok(());
         }
@@ -265,6 +312,33 @@ fn status() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_panel_has_original_actions() {
+        let panel = Panel::parse("Свободный\n0\n\n");
+        let blocks = panel.blocks("10:00", "CPU 5%", false, None);
+        assert_eq!(blocks.len(), 12);
+        assert!(blocks[5].contains("Свободный"));
+        assert!(blocks[6].contains("CPU 5%"));
+        assert!(Panel::parse("").show("buttons"));
+    }
+
+    #[test]
+    fn hidden_panel_items_preserve_recovery_and_resource_warnings() {
+        let panel = Panel::parse("Тайлинг\n2\nfiles windows controls profiles cycle stats date buttons\n");
+        assert_eq!(panel.power, "2");
+        assert!(!panel.show("date"));
+        let blocks = panel.blocks("19:29", "CPU 45%", false, None);
+        assert_eq!(blocks.len(), 3);
+        assert!(blocks[0].contains("launcher"));
+        assert!(blocks[1].contains("settings"));
+        assert!(blocks[2].contains("logout"));
+        let alerts = panel.blocks("19:29", "CPU 45%", true, Some((9, true))).join(",");
+        assert!(alerts.contains("Мало памяти"));
+        assert!(alerts.contains("BAT 9%"));
+        assert!(!alerts.contains("CPU"));
+        assert_eq!(alerts.matches("#ff998c").count(), 2);
+    }
+
     #[test]
     fn subtract_available_not_free() {
         assert_eq!(used_mib("MemFree: 128 kB\nMemTotal: 8192 kB\nMemAvailable: 3072 kB"), Some(5));

@@ -103,6 +103,8 @@ class Editor(QDialog):
         appearance.addWidget(self.scene)
         appearance.addWidget(self.color)
         form.addRow("Обои и акцент", appearance)
+        self.panel = button("Настроить панель…", self.edit_panel)
+        form.addRow("Панель", self.panel)
         self.power = combo(presets.POWER, cfg["power"])
         form.addRow("Панель и монитор", self.power)
         self.pause_monitor = QCheckBox("Ставить монитор на паузу в фоне")
@@ -127,10 +129,17 @@ class Editor(QDialog):
         box.addWidget(label("Недоступные разделы можно включить на первой вкладке. "
                             "Названия столов появятся и на вкладке «По столам»."))
         box.addStretch()
-        self.fields = {"windows": [self.mode, self.gap], "appearance": [self.scene, self.color],
+        self.fields = {"panel": [self.panel], "windows": [self.mode, self.gap], "appearance": [self.scene, self.color],
                        "resources": [self.power, self.pause_monitor], "notifications": [self.quiet],
                        "input": [self.keys], "desktops": [self.desks, self.names],
                        "welcome": [self.welcome]}
+
+    def edit_panel(self):
+        from panel import edit
+        result = edit(self, dict(self.draft, mode=self.mode.currentIndex()))
+        if result is not None:
+            self.draft["panel"] = result
+            self.note.setText("Панель изменена в черновике. Сохрани профиль.")
 
     def section(self, key):
         dialog = (Names if key == "desktops" else Input)(self)

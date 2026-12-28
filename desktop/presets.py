@@ -14,6 +14,7 @@ FORMAT = "atom.desktop.profile"
 MAX_SIZE = 64 * 1024
 GROUPS = {
     "windows": ("Окна", ("mode", "gap")),
+    "panel": ("Панель", ("panel",)),
     "appearance": ("Оформление", ("accent", "scene")),
     "desktops": ("Рабочие столы", ("desks", "names")),
     "placement": ("Программы по столам", ("placement",)),
@@ -107,6 +108,12 @@ def templates():
 def describe(group, cfg):
     if group == "windows":
         return f"{prefs.MODES[cfg['mode']]} · {cfg['gap']} px"
+    if group == "panel":
+        panel = cfg["panel"]
+        position = "Снизу" if panel["bottom"] else "Сверху"
+        height = 28 if panel["compact"] else 34
+        hidden = [title for key, title in prefs.PANEL_ITEMS.items() if not panel[key]]
+        return f"{position} · {height} px · " + ("скрыто " + ", ".join(hidden) if hidden else "все элементы")
     if group == "appearance":
         return prefs.SCENES[cfg["scene"]] + " · " + cfg["accent"]
     if group == "desktops":

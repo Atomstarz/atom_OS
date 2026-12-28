@@ -172,6 +172,45 @@ def exercise_placement(base):
         profile.save(base, draft)
 
 
+def exercise_panel(base):
+    """Check Sway's actual bar and the Rust wire output from the same snapshot."""
+    import json
+    from tempfile import TemporaryDirectory
+    binary = ("/usr/lib/atom-desktop/atom-session" if os.environ.get("ATOM_INSTALLED") == "1"
+              else "target/release/atom-session")
+    panel = dict(base["panel"], bottom=True, compact=True, stats=False,
+                 buttons=False, profiles=False, date=False)
+    draft = dict(base, panel=panel)
+
+    def position():
+        with sway_ipc.session(runtime) as wm:
+            bar, = wm.request(6)  # GET_BAR_CONFIG without payload lists bar IDs
+            return wm.request(6, bar)["position"]
+
+    profile.save(draft, base)
+    try:
+        assert position() == "bottom"
+        with TemporaryDirectory() as work:
+            Path(work, "panel").write_bytes((runtime/"panel").read_bytes())
+            with subprocess.Popen([binary, "status"], stdout=subprocess.PIPE, text=True,
+                                  env=dict(os.environ, ATOM_RUNTIME=work), stdin=subprocess.DEVNULL) as reader:
+                try:
+                    assert json.loads(reader.stdout.readline())["click_events"]
+                    assert reader.stdout.readline().strip() == "["
+                    blocks = json.loads(reader.stdout.readline().strip().rstrip(","))
+                    names = {row["name"] for row in blocks}
+                    assert {"launcher", "settings", "logout", "windows"} <= names, names
+                    assert not {"profiles", "close", "minimize", "maximize"} & names, names
+                    assert not any("CPU" in row["full_text"] for row in blocks)
+                finally:
+                    reader.terminate()
+                    reader.wait(timeout=4)
+    finally:
+        profile.save(base, draft)
+    assert position() == "top"
+    print("Sway panel placement, hidden blocks and recovery controls OK", flush=True)
+
+
 def check_notifications():
     marker = runtime / "notification-check"
     script = Path(__file__).with_name("check_notifications.py").resolve()
@@ -202,6 +241,7 @@ if profile.temporary_profile() != (os.getenv("ATOM_TEST_DAMAGED") == "1"):
 # Test custom bindings with a running Sway compositor, not only the parser.
 original = profile.load()
 exercise_placement(original)
+exercise_panel(original)
 custom = dict(original, keys=dict(original["keys"], files="Super+T", terminal="Ctrl+Alt+T",
                                  monitor="Ctrl+Super+M", cycle="Alt+Shift+T", close="Super+Shift+T",
                                  float="Off"))
