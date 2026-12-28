@@ -218,6 +218,21 @@ class FileOperations(Work):
         self.assertTrue(places.path().is_symlink())
         self.assertEqual(self.doc.read_text(), "original")
 
+    def test_refresh_folder_keeps_tab_path_and_filter(self):
+        view = self.widget(files.Files())
+        view.go(self.source)
+        page = view.page
+        page.find()
+        page.query.setText("тест")
+        self.filtered(view, {"тест.txt"})
+        with patch.object(page.model, "setRootPath", wraps=page.model.setRootPath) as set_root:
+            QTest.keyClick(page.view, Qt.Key_R, Qt.ControlModifier)
+            self.assertGreaterEqual(set_root.call_count, 2)
+        self.assertEqual(view.current, self.source)
+        self.assertEqual(page.query.text(), "тест")
+        self.filtered(view, {"тест.txt"})
+        self.assertTrue(page.view.hasFocus())
+
     def filtered(self, view, expected):
         for _ in range(120):
             QTest.qWait(15)

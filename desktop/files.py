@@ -267,6 +267,25 @@ class Browser(QWidget):
         self.query.clear()
         self.view.setFocus()
 
+    def reload(self):
+        """Re-read the current directory without changing its tab or history."""
+        current = self.current
+        was_open = not self.findbar.isHidden()
+        self.request_select = False
+        self.await_layout = False
+        self.loading = True
+        self.view.clearSelection()
+        # QFileSystemModel keeps a directory cache. Moving the root away and
+        # back forces a fresh directory listing while retaining the model.
+        self.view.setRootIndex(self.model.setRootPath(os.fspath(Path("/"))))
+        self.view.setRootIndex(self.model.setRootPath(os.fspath(current)))
+        if was_open:
+            self.findbar.show()
+            self.escape.setEnabled(True)
+            self.apply_filter()
+        self.view.setFocus()
+        self.changed.emit()
+
     def go(self, path, remember=True):
         if not path.is_dir() or not os.access(path, os.R_OK | os.X_OK):
             raise OSError(f"Папка недоступна: {path}")
@@ -313,6 +332,7 @@ class Files(QWidget):
         self.note.setWordWrap(True)
         self.actions = [
             ("Открыть", "Return", self.open_selection),
+            ("Обновить папку", "Ctrl+R", lambda: self.page.reload()),
             ("Найти в папке", "Ctrl+F", lambda: self.page.find()),
             ("Новая папка", "Ctrl+Shift+N", lambda: self.create(True)),
             ("Новый файл", "Ctrl+N", lambda: self.create(False)),
@@ -329,6 +349,7 @@ class Files(QWidget):
                                 ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
                                 ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
             top.addWidget(self.button(label, fn, hint))
+        top.addWidget(self.button("↻", lambda: self.page.reload(), "Обновить папку   Ctrl+R"))
         self.places = self.button("★", self.bookmarks, "Избранные папки   Ctrl+B")
         self.places.setAccessibleName("Избранные папки")
         top.addWidget(self.places)
@@ -352,6 +373,7 @@ class Files(QWidget):
         self.new_tab()
         for key, fn in [("Ctrl+L", self.location), ("Alt+Up", lambda: self.go(self.current.parent)),
                         ("Alt+Left", self.back), ("Alt+Right", self.forward),
+                        ("Ctrl+R", lambda: self.page.reload()),
                         ("Ctrl+B", self.bookmarks), ("Ctrl+D", lambda: self.pin(self.current, True)),
                         ("Ctrl+T", self.new_tab), ("Ctrl+Shift+T", self.reopen),
                         ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
@@ -417,7 +439,7 @@ class Files(QWidget):
             return
         self.path.setText(str(self.current))
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
-        self.note.setText("Ctrl + F   Найти      Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые")
+        self.note.setText("Ctrl + F   Найти      Ctrl + R   Обновить      Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые")
 
     def location(self):
         self.path.setFocus()
