@@ -5,6 +5,8 @@ import stat
 import tempfile
 import time
 
+import places
+
 from PyQt5.QtCore import QDir, QModelIndex, QMimeData, QProcess, QThread, QTimer, QUrl, Qt, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QKeySequence
 from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
@@ -314,6 +316,9 @@ class Files(QWidget):
                                 ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
                                 ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
             top.addWidget(self.button(label, fn, hint))
+        self.places = self.button("★", self.bookmarks, "Избранные папки   Ctrl+B")
+        self.places.setAccessibleName("Избранные папки")
+        top.addWidget(self.places)
         top.addWidget(self.path, 1)
         top.addWidget(self.button("+", self.new_tab, "Новая вкладка   Ctrl+T"))
         top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
@@ -334,6 +339,7 @@ class Files(QWidget):
         self.new_tab()
         for key, fn in [("Ctrl+L", self.location), ("Alt+Up", lambda: self.go(self.current.parent)),
                         ("Alt+Left", self.back), ("Alt+Right", self.forward),
+                        ("Ctrl+B", self.bookmarks), ("Ctrl+D", lambda: self.pin(self.current, True)),
                         ("Ctrl+T", self.new_tab), ("Ctrl+Shift+T", self.reopen),
                         ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
             QShortcut(QKeySequence(key), self, activated=lambda callback=fn: None if self.job else callback())
@@ -441,6 +447,50 @@ class Files(QWidget):
 
     def selected(self):
         return [Path(self.model.filePath(index)) for index in self.page.view.selectionModel().selectedRows(0)]
+
+    def pin(self, path, add):
+        try:
+            if add and not path.is_dir():
+                raise ValueError("Папка недоступна.")
+            changed = places.change(path, add)
+        except (OSError, ValueError) as exc:
+            self.note.setText(str(exc))
+            return
+        if changed:
+            message = "Добавлено в избранное" if add else "Убрано из избранного. Папка сохранена"
+        else:
+            message = "Папка уже в избранном" if add else "Папка уже убрана из избранного"
+        self.note.setText(message + " · " + (path.name or "/"))
+
+    def bookmarks(self):
+        try:
+            folders = places.read()
+        except (OSError, ValueError) as exc:
+            self.note.setText(str(exc))
+            return
+        menu = QMenu(self)
+        # Prevent wide, multi-column menus on small nested desktops.
+        menu.setStyleSheet("QMenu { menu-scrollable: 1; }")
+        here = self.current
+        add = here not in folders
+        toggle = menu.addAction("Добавить эту папку в избранное\tCtrl+D" if add else
+                                "Убрать эту папку из избранного")
+        toggle.triggered.connect(lambda: self.pin(here, add))
+        if folders:
+            menu.addSeparator()
+            new = QMenu("Открыть в новой вкладке", menu)
+            remove = QMenu("Убрать из избранного", menu)
+            for i, folder in enumerate(folders, 1):
+                title = menu.fontMetrics().elidedText(str(folder), Qt.ElideMiddle, 388).replace("&", "&&")
+                title = f"{i}   {title}"
+                menu.addAction(title).triggered.connect(lambda _, p=folder: self.go(p))
+                new.addAction(title).triggered.connect(lambda _, p=folder: self.new_tab(p))
+                remove.addAction(title).triggered.connect(lambda _, p=folder: self.pin(p, False))
+            menu.addSeparator()
+            menu.addMenu(new)
+            menu.addMenu(remove)
+        menu.exec_(self.places.mapToGlobal(self.places.rect().bottomLeft()))
+        menu.deleteLater()
 
     def menu(self):
         from PyQt5.QtGui import QCursor

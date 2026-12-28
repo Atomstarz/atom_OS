@@ -16,6 +16,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QMessageBox
 import atom_profile as profile
 import files
+import places
 import main
 
 app = QApplication.instance() or QApplication(["atom-tests"])
@@ -141,6 +142,81 @@ class FileOperations(Work):
         self.dest.mkdir()
         self.doc = self.source / "тест.txt"
         self.doc.write_text("original")
+
+    def test_bookmarks_across_windows_and_safe_mode(self):
+        a = self.widget(files.Files())
+        a.go(self.source)
+        a.show()
+        QTest.keyClick(a.page.view, Qt.Key_D, Qt.ControlModifier)
+        self.assertEqual(places.read(), [self.source])
+        b = self.widget(files.Files())
+        b.go(self.dest)
+        b.pin(self.dest, True)
+        a.pin(self.source, True)
+        self.assertEqual(places.read(), [self.source, self.dest])
+        self.assertEqual(places.path().stat().st_mode & 0o777, 0o600)
+        self.assertFalse(profile.profile_path().exists())
+        self.assertNotIn(str(self.source), profile.encode(self.cfg))
+        (self.runtime/"temporary").mkdir()
+        with patch.dict(os.environ, ATOM_RUNTIME=str(self.runtime)):
+            self.assertEqual(places.read(), [])
+            places.change(self.root, True)
+            self.assertEqual(places.read(), [self.root])
+        self.assertEqual(places.read(), [self.source, self.dest])
+
+    def test_open_bookmark_in_tab_and_forget_missing_drive(self):
+        folder = self.root/"Music & Code"
+        folder.mkdir()
+        view = self.widget(files.Files())
+        view.go(self.source)
+        view.pin(self.dest, True)
+        view.pin(folder, True)
+        with patch.object(files.QMenu, "exec_", return_value=None) as popup:
+            view.bookmarks()
+            menu = view.findChildren(files.QMenu)[0]
+            direct = [a for a in menu.actions() if "Music" in a.text()]
+            self.assertIn("&&", direct[0].text())
+            direct[0].trigger()
+            self.assertEqual(view.current, folder)
+            menu.actions()[-2].menu().actions()[0].trigger()
+            self.assertEqual(view.current, self.dest)
+            self.assertEqual(view.tabs.count(), 2)
+            folder.rmdir()
+            direct[0].trigger()
+            self.assertEqual(view.current, self.dest)
+            self.assertIn("недоступна", view.note.text())
+            menu.actions()[-1].menu().actions()[1].trigger()
+            self.assertEqual(places.read(), [self.dest])
+            popup.assert_called_once()
+        view.pin(self.dest, False)
+        self.assertTrue(self.dest.is_dir())
+        self.assertTrue(self.doc.is_file())
+
+    def test_bookmark_limit_keeps_existing_folders(self):
+        full = [self.root/str(n) for n in range(places.LIMIT)]
+        for folder in full:
+            folder.mkdir()
+            self.assertTrue(places.change(folder, True))
+        self.assertFalse(places.change(full[-1], True))
+        with self.assertRaises(ValueError):
+            places.change(self.source, True)
+        self.assertEqual(places.read(), full)
+        self.assertTrue(places.change(full[0], False))
+        self.assertTrue(places.change(self.source, True))
+        self.assertEqual(places.read(), full[1:] + [self.source])
+
+    def test_invalid_bookmark_file_is_not_overwritten(self):
+        view = self.widget(files.Files())
+        for raw in ('{bad', '["relative"]', '["/tmp", "/tmp"]', '["/tmp/../other"]',
+                    '["/a", 3]', 'x'*(places.MAX_BYTES+1)):
+            profile.write(places.path(), raw)
+            view.pin(self.dest, True)
+            self.assertEqual(places.path().read_text(), raw)
+        places.path().unlink()
+        places.path().symlink_to(self.doc)
+        view.pin(self.dest, True)
+        self.assertTrue(places.path().is_symlink())
+        self.assertEqual(self.doc.read_text(), "original")
 
     def filtered(self, view, expected):
         for _ in range(120):
