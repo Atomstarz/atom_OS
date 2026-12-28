@@ -5,7 +5,7 @@ import stat
 import tempfile
 import time
 
-from PyQt5.QtCore import QDir, QMimeData, QProcess, QThread, QUrl, Qt, pyqtSignal
+from PyQt5.QtCore import QDir, QModelIndex, QMimeData, QProcess, QThread, QTimer, QUrl, Qt, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QKeySequence
 from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
@@ -129,6 +129,11 @@ class Operation(QThread):
             self.error = "Копирование отменено" if self.cancel and self.cancel.is_cancelled() else str(err)
 
 
+def name_pattern(text):
+    # QFileSystemModel uses glob patterns. A typed "*", "?" or bracket is literal.
+    return "*" + "".join("[" + c + "]" if c in "*?[]" else c for c in text) + "*"
+
+
 class Browser(QWidget):
     changed = pyqtSignal()
 
@@ -139,9 +144,11 @@ class Browser(QWidget):
         self.current = None
         self.model = QFileSystemModel(self)
         self.model.setReadOnly(True)
+        self.model.setNameFilterDisables(False)
         self.model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot)
         self.view = QTreeView()
         self.view.setModel(self.model)
+        self.view.setUniformRowHeights(True)
         self.view.setRootIsDecorated(False)
         self.view.setItemsExpandable(False)
         self.view.setColumnWidth(0, 330)
@@ -151,8 +158,101 @@ class Browser(QWidget):
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.findbar = QWidget()
+        row = QHBoxLayout(self.findbar)
+        row.setContentsMargins(0, 3, 0, 3)
+        self.query = QLineEdit()
+        self.query.setClearButtonEnabled(True)
+        self.query.setPlaceholderText("Часть имени в этой папке…")
+        self.query.setAccessibleName("Фильтр по имени в текущей папке")
+        self.query.setToolTip("Ищет файлы и папки без учёта регистра. Enter — к списку, Esc — сбросить.")
+        row.addWidget(self.query, 1)
+        self.found = QLabel()
+        self.found.setObjectName("hint")
+        row.addWidget(self.found)
+        clear = QPushButton("Сбросить")
+        clear.clicked.connect(self.dismiss)
+        row.addWidget(clear)
+        self.findbar.hide()
+        layout.addWidget(self.findbar)
         layout.addWidget(self.view)
+        self.delay = QTimer(self)
+        self.delay.setSingleShot(True)
+        self.delay.setInterval(110)
+        self.delay.timeout.connect(self.apply_filter)
+        self.await_layout = False
+        self.request_select = False
+        self.model.layoutChanged.connect(self.filter_ready)
+        self.query.textChanged.connect(self.queue_filter)
+        self.query.returnPressed.connect(self.focus_results)
+        self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.dismiss)
+        self.escape.setContext(Qt.WidgetWithChildrenShortcut)
+        self.escape.setEnabled(False)
+        for signal in (self.model.rowsInserted, self.model.rowsRemoved, self.model.layoutChanged,
+                       self.model.directoryLoaded):
+            signal.connect(self.update_count)
         self.go(folder)
+
+    def find(self):
+        self.findbar.show()
+        self.escape.setEnabled(True)
+        self.update_count()
+        self.query.setFocus()
+        self.query.selectAll()
+
+    def queue_filter(self, text):
+        self.request_select = False
+        self.view.clearSelection()
+        if text:
+            self.delay.start()
+            self.found.setText("Поиск…")
+        else:
+            self.apply_filter()
+
+    def apply_filter(self):
+        self.delay.stop()
+        text = self.query.text()
+        filters = [name_pattern(text)] if text else []
+        if filters != self.model.nameFilters():
+            # A persistent current directory index can bypass Qt name filters.
+            self.view.setCurrentIndex(QModelIndex())
+            self.await_layout = True
+            self.model.setNameFilters(filters)
+        self.view.clearSelection()
+        self.update_count()
+
+    def update_count(self):
+        if not self.findbar.isHidden() and not self.delay.isActive():
+            count = self.model.rowCount(self.view.rootIndex())
+            self.found.setText(f"В списке · {count}" if count else "Нет совпадений")
+
+    def focus_results(self):
+        self.apply_filter()
+        # The old list is still visible until QFileSystemModel finishes sorting.
+        if self.await_layout:
+            self.request_select = True
+        else:
+            self.select_first()
+
+    def filter_ready(self):
+        self.await_layout = False
+        if self.request_select:
+            self.request_select = False
+            self.select_first()
+
+    def select_first(self):
+        if self.delay.isActive() or not self.query.hasFocus():
+            return
+        first = self.model.index(0, 0, self.view.rootIndex())
+        if first.isValid() and self.query.text().casefold() in self.model.fileName(first).casefold():
+            self.view.setCurrentIndex(first)
+            self.view.setFocus()
+
+    def dismiss(self):
+        self.findbar.hide()
+        self.escape.setEnabled(False)
+        self.query.clear()
+        self.view.setFocus()
 
     def go(self, path, remember=True):
         if not path.is_dir() or not os.access(path, os.R_OK | os.X_OK):
@@ -160,6 +260,8 @@ class Browser(QWidget):
         if remember and self.current and self.current != path:
             self.stack.append(self.current)
             self.forward.clear()
+        if not self.findbar.isHidden():
+            self.dismiss()
         self.current = path
         self.view.setRootIndex(self.model.setRootPath(os.fspath(path)))
         self.view.clearSelection()
@@ -183,6 +285,8 @@ class Files(QWidget):
         self.path = QLineEdit()
         self.path.setAccessibleName("Текущая папка")
         self.path.returnPressed.connect(self.navigate)
+        find = QShortcut(QKeySequence("Ctrl+F"), self.path, activated=lambda: self.page.find())
+        find.setContext(Qt.WidgetShortcut)
         self.tabs = QTabWidget()
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
@@ -194,6 +298,7 @@ class Files(QWidget):
         self.note.setWordWrap(True)
         self.actions = [
             ("Открыть", "Return", self.open_selection),
+            ("Найти в папке", "Ctrl+F", lambda: self.page.find()),
             ("Новая папка", "Ctrl+Shift+N", lambda: self.create(True)),
             ("Новый файл", "Ctrl+N", lambda: self.create(False)),
             ("Переименовать", "F2", self.rename),
@@ -264,7 +369,8 @@ class Files(QWidget):
         tab.view.doubleClicked.connect(self.enter)
         tab.view.customContextMenuRequested.connect(lambda _: self.menu())
         for _, seq, fn in self.actions:
-            hotkey = QShortcut(QKeySequence(seq), tab.view, activated=fn)
+            owner = tab if seq in ("Ctrl+F", "Ctrl+H") else tab.view
+            hotkey = QShortcut(QKeySequence(seq), owner, activated=fn)
             hotkey.setContext(Qt.WidgetWithChildrenShortcut)
         self.tabs.setCurrentIndex(self.tabs.addTab(tab, tab.current.name or "/"))
         tab.view.setFocus()
@@ -292,7 +398,7 @@ class Files(QWidget):
             return
         self.path.setText(str(self.current))
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
-        self.note.setText("Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые файлы")
+        self.note.setText("Ctrl + F   Найти      Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые")
 
     def location(self):
         self.path.setFocus()

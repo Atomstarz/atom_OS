@@ -142,6 +142,80 @@ class FileOperations(Work):
         self.doc = self.source / "тест.txt"
         self.doc.write_text("original")
 
+    def filtered(self, view, expected):
+        for _ in range(120):
+            QTest.qWait(15)
+            root = view.page.view.rootIndex()
+            m = view.model
+            actual = {m.fileName(m.index(i, 0, root)) for i in range(m.rowCount(root))}
+            if not view.page.delay.isActive() and actual == expected:
+                return
+        self.fail(f"{actual} != {expected}")
+
+    def test_filter_per_tab_and_enter_escape(self):
+        (self.source/"ТЕСТЫ").mkdir()
+        (self.source/"сводка").touch()
+        view = self.widget(files.Files())
+        view.go(self.source)
+        first = view.page
+        self.filtered(view, {"тест.txt", "ТЕСТЫ", "сводка"})
+        QTest.keyClick(first.view, Qt.Key_F, Qt.ControlModifier)
+        self.assertTrue(first.query.hasFocus())
+        first.query.setText("тЕст")
+        self.filtered(view, {"тест.txt", "ТЕСТЫ"})
+        self.assertIn("2", first.found.text())
+        view.new_tab()
+        self.assertTrue(view.page.findbar.isHidden())
+        self.filtered(view, {"тест.txt", "ТЕСТЫ", "сводка"})
+        view.close_tab(1)
+        self.assertEqual(view.page.query.text(), "тЕст")
+        first.find()
+        first.query.setText(".txt")
+        QTest.keyClick(first.query, Qt.Key_Return)
+        QTest.qWait(40)
+        self.assertEqual(view.selected(), [self.doc])
+        self.assertTrue(first.view.hasFocus())
+        QTest.keyClick(first.view, Qt.Key_Escape)
+        self.assertTrue(first.findbar.isHidden())
+        self.assertFalse(view.selected())
+        self.filtered(view, {"тест.txt", "ТЕСТЫ", "сводка"})
+
+    def test_filter_globs_are_literal_and_hidden_files_stay_hidden(self):
+        for mark in ("*", "?", "[", "]"):
+            (self.source/("test"+mark)).touch()
+        (self.source/".test*").touch()
+        view = self.widget(files.Files())
+        view.go(self.source)
+        view.location()
+        QTest.keyClick(view.path, Qt.Key_F, Qt.ControlModifier)
+        self.assertTrue(view.page.query.hasFocus())
+        for mark in ("?", "[", "]", "*"):
+            view.page.query.setText(mark)
+            self.filtered(view, {"test"+mark})
+        QTest.keyClick(view.page.query, Qt.Key_H, Qt.ControlModifier)
+        self.filtered(view, {"test*", ".test*"})
+        view.page.query.setText("новый запрос")
+        view.go(self.dest)
+        self.assertTrue(view.page.findbar.isHidden())
+        self.assertFalse(view.page.delay.isActive())
+        self.assertFalse(view.model.nameFilters())
+
+    def test_filter_input_coalesces_and_never_opens_on_empty(self):
+        view = self.widget(files.Files())
+        view.go(self.source)
+        view.page.find()
+        with patch.object(view.model, "setNameFilters", wraps=view.model.setNameFilters) as changes:
+            QTest.keyClicks(view.page.query, "unrelated")
+            self.filtered(view, set())
+            self.assertEqual(changes.call_count, 1)
+        QTest.keyClick(view.page.query, Qt.Key_Return)
+        QTest.qWait(40)
+        self.assertFalse(view.selected())
+        self.assertTrue(view.page.query.hasFocus())
+        QTest.keyClick(view.page.query, Qt.Key_Escape)
+        self.assertTrue(view.page.findbar.isHidden())
+        self.filtered(view, {"тест.txt"})
+
     def test_missing_source_stops_entire_move(self):
         with self.assertRaises(FileNotFoundError):
             files.transfer([self.doc, self.source/"gone"], self.dest, True)
@@ -174,6 +248,8 @@ class FileOperations(Work):
     def test_escape_aborts_copy_and_removes_work_files(self):
         view = self.widget(files.Files())
         view.go(self.dest)
+        view.page.find()
+        view.page.query.setText("test")
         gate, entered = threading.Event(), threading.Event()
 
         def slow_copy(src, target, progress):
