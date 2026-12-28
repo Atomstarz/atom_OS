@@ -349,7 +349,9 @@ class Files(QWidget):
                                 ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
                                 ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
             top.addWidget(self.button(label, fn, hint))
-        top.addWidget(self.button("↻", lambda: self.page.reload(), "Обновить папку   Ctrl+R"))
+        reload_button = self.button("↻", lambda: self.page.reload(), "Обновить папку   Ctrl+R")
+        reload_button.setAccessibleName("Обновить папку")
+        top.addWidget(reload_button)
         self.places = self.button("★", self.bookmarks, "Избранные папки   Ctrl+B")
         self.places.setAccessibleName("Избранные папки")
         top.addWidget(self.places)
@@ -669,3 +671,4 @@ class Files(QWidget):
             event.ignore()
         else:
             event.accept()
+caaf91af44ef0a7f71bc4a872a18733fbd96d501
