@@ -16,6 +16,7 @@ GROUPS = {
     "windows": ("Окна", ("mode", "gap")),
     "appearance": ("Оформление", ("accent", "scene")),
     "desktops": ("Рабочие столы", ("desks", "names")),
+    "placement": ("Программы по столам", ("placement",)),
     "input": ("Мышь и клавиши", ("fixed", "letters", "keys", "drag", "hover")),
     "resources": ("Нагрузка Atom", ("power", "pause_monitor")),
     "welcome": ("Настройки при входе", ("welcome",)),
@@ -111,6 +112,10 @@ def describe(group, cfg):
     if group == "desktops":
         names = [prefs.desk_name(cfg, n) for n in range(1, cfg["desks"] + 1)]
         return "  /  ".join(names)
+    if group == "placement":
+        return "\n".join(f"{app} → {prefs.desk_name(cfg, n)}" +
+                         (" (стол отключён)" if n > cfg["desks"] else "")
+                         for app, n in sorted(cfg["placement"].items())) or "Без правил"
     if group == "input":
         count = sum(x != "Off" for x in cfg["keys"].values()) if cfg["letters"] else 0
         return (f"{count} сочетаний · {cfg['drag']} + мышь · "

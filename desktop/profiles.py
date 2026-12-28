@@ -15,7 +15,8 @@ import atom_profile as prefs
 import presets
 import profile_start
 from profile_trial import SECONDS
-from profile_editor import Editor, label, button
+from profile_editor import Editor
+from profile_widgets import label, button
 
 CAPTIONS = {
     "developer": "Тайлинг для работы с кодом. В автозапуске терминал и доступный редактор.",
@@ -144,7 +145,7 @@ class Countdown(QDialog):
 
 
 class Profiles(QWidget):
-    def __init__(self):
+    def __init__(self, requested=None):
         super().__init__()
         self.setObjectName("root")
         self.setWindowTitle("atom   /   Профили")
@@ -209,7 +210,10 @@ class Profiles(QWidget):
         QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.close)
         QShortcut(QKeySequence(Qt.Key_Return), self, activated=self.confirm)
         QShortcut(QKeySequence.New, self, activated=lambda: self.edit("new"))
-        self.reload()
+        self.reload(requested)
+        if requested and requested not in self.items and self.items:
+            self.reload("current")
+            self.status.setText("Профиль исчез из списка. Проверь доступные варианты.")
         self.listing.setFocus()
 
     def key(self):

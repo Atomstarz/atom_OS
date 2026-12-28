@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
-from PyQt5.QtCore import QCoreApplication, QEvent, Qt
+from PyQt5.QtCore import QCoreApplication, QEvent, QTimer, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog
 import atom_profile as prefs
@@ -51,6 +51,33 @@ class Sandbox(unittest.TestCase):
 
 
 class Library(Sandbox):
+    def test_legacy_profile_and_new_placement_section(self):
+        old = dict(self.base)
+        del old["placement"]
+        prefs.write(prefs.profile_path(), json.dumps(old))
+        self.assertEqual(prefs.load()["placement"], {})
+        self.assertNotIn("placement", json.loads(prefs.profile_path().read_text()))
+        draft = dict(self.base, placement={"foot": 1, "org.kde.kate": 2, "c++": 9})
+        preset = presets.capture("Разложить", draft, ["placement"])
+        dest = self.root/"rules.json"
+        presets.export(preset, dest)
+        self.assertEqual(presets.read(dest).overlay(self.base), draft)
+        rendered = prefs.config(draft, self.root)
+        self.assertIn('assign [app_id="^foot$"] 1', rendered)
+        self.assertIn(r'assign [app_id="^org\.kde\.kate$"] 2', rendered)
+        self.assertNotIn('^c', rendered)
+        self.assertIn(r'assign [app_id="^c\+\+$"] 9', prefs.config(dict(draft, desks=9), self.root))
+        self.assertIn("стол отключён", presets.detail(preset, self.base))
+        self.assertEqual(presets.templates()["gaming"].overlay(draft)["placement"], draft["placement"])
+
+    def test_placement_validation_and_reserved_controls(self):
+        for bad in (None, [], {"x": 0}, {"x": 10}, {"x": True}, {"x": "1"}, {"": 2},
+                    {"x"*213: 1}, {"atom-launcher": 3}, {"atom-profiles": 4}, {"atom-settings": 4},
+                    {"x.*": 1}, {"a\nb": 3}, {"abc; exit": 1}, {'" ]': 2}, {"$app": 3},
+                    {str(i): 1 for i in range(33)}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                prefs.config(dict(self.base, placement=bad), self.root)
+
     def test_selective_export_excludes_private_fields(self):
         self.assertEqual(self.full.settings, self.base)
         capture = presets.capture("Только окна", self.base, ["windows"])
@@ -267,6 +294,115 @@ class Interface(Sandbox):
             view.pause()
             sample.assert_called_once_with()
             self.assertFalse(view.auto_paused)
+
+    def test_edit_names_in_draft_only(self):
+        editor = self.view(profile_editor.Editor(None, self.base, self.full))
+
+        def rename():
+            dialog = app.activeModalWidget()
+            dialog.edits["2"].setText("Сборка")
+            dialog.commit()
+
+        QTimer.singleShot(0, rename)
+        editor.names.click()
+        self.assertIn("Сборка", editor.placement.desk.itemText(1))
+        self.assertEqual(editor.value().settings["names"]["2"], "Сборка")
+        self.assertEqual(self.base["names"]["2"], "")
+        self.assertFalse(prefs.profile_path().exists())
+
+    def test_edit_input_in_draft_and_detect_conflict(self):
+        from profile_controls import Input
+        editor = self.view(profile_editor.Editor(None, self.base, self.full))
+        dialog = self.view(Input(editor))
+        modifier, letter = dialog.controls["files"]
+        modifier.setCurrentIndex(modifier.findData("Super"))
+        letter.setCurrentText("V")
+        dialog.changed("files")
+        self.assertIn("Занято", dialog.status.text())
+        self.assertEqual(dialog.keys["files"], "F")
+        self.assertEqual(modifier.currentData(), "Alt")
+        dialog.extend()
+        self.assertEqual(dialog.keys["profiles"], "Ctrl+Alt+Y")
+        dialog.reject()
+        self.assertEqual(editor.value().settings["keys"]["profiles"], "Off")
+
+        def assign():
+            dialog = app.activeModalWidget()
+            dialog.extend()
+            dialog.drag.setCurrentText("Super")
+            dialog.hover.click()
+            dialog.commit()
+
+        QTimer.singleShot(0, assign)
+        editor.keys.click()
+        result = editor.value().settings
+        self.assertEqual(result["keys"]["profiles"], "Ctrl+Alt+Y")
+        self.assertEqual(result["drag"], "Super")
+        self.assertTrue(result["hover"])
+        self.assertEqual(self.base["keys"]["profiles"], "Off")
+        self.assertFalse(prefs.profile_path().exists())
+
+    def test_choose_desk_and_keep_rules_on_disabled_desks(self):
+        editor = self.view(profile_editor.Editor(None, self.base, self.full))
+        editor.tabs.setCurrentIndex(3)
+        rules = editor.placement
+        rules.program.setCurrentIndex(rules.program.findData("foot"))
+        rules.desk.setCurrentIndex(2)
+        rules.assign.click()
+        self.assertEqual(editor.value().settings["placement"], {"foot": 3})
+        editor.desks.setCurrentIndex(1)
+        self.assertIn("отключён", rules.rows.item(0).text())
+        editor.choices["desktops"].click()
+        self.assertEqual(rules.desk.count(), 4)
+        self.assertEqual(rules.desk.currentData(), 3)
+        rules.program.setEditText("org.kde.kate")
+        rules.desk.setCurrentIndex(1)
+        rules.assign.click()
+        self.assertEqual(editor.value().settings["placement"], {"foot": 3, "org.kde.kate": 2})
+        rules.remove.click()
+        self.assertEqual(editor.value().settings["placement"], {"foot": 3})
+        rules.program.setEditText("invalid id")
+        rules.assign.click()
+        self.assertTrue(rules.hint.text())
+        rules.on.click()
+        self.assertNotIn("placement", editor.value().settings)
+        self.assertFalse(rules.assign.isEnabled())
+
+    def test_only_real_wayland_programs_suggested(self):
+        import placement
+        wm = self.session()
+        wm.request.return_value = {"nodes": [
+            {"id": i+1, "app_id": key, "name": "Private document"}
+            for i, key in enumerate(("org.test.Reader", "org.test.Reader", "atom-logout", "x.*", "foot"))]}
+        self.assertEqual(placement.open_ids(prefs.runtime()), {"org.test.Reader", "foot"})
+        editor = self.view(profile_editor.Editor(None, self.base, self.full))
+        editor.tabs.setCurrentIndex(3)
+        for _ in range(100):
+            QTest.qWait(8)
+            if not editor.placement.busy:
+                break
+        picker = editor.placement.program
+        self.assertNotEqual(picker.findData("org.test.Reader"), -1)
+        self.assertEqual(picker.findData("atom-logout"), -1)
+
+    def test_launcher_opens_review_by_id_and_never_applies(self):
+        import launcher
+        name = "Код & отладка"
+        ident = presets.store(presets.capture(name, self.base))
+        entries = list(launcher.profile_results())
+        results = launcher.matches(entries, "отл")
+        self.assertEqual(len(results), 1)
+        argv = results[0][3]
+        self.assertEqual(argv[1:], ("profiles", ident))
+        self.assertNotIn(name, argv)
+        view = self.view(profiles.Profiles(argv[2]))
+        self.assertEqual(view.key(), ident)
+        self.assertFalse(prefs.profile_path().exists())
+        presets.remove(ident, view.saved[ident])
+        missing = self.view(profiles.Profiles(ident))
+        self.assertEqual(missing.key(), "current")
+        self.assertFalse(missing.apply.isEnabled())
+        self.assertFalse(prefs.profile_path().exists())
 
     def test_long_profile_and_desktop_id_fit_small_window(self):
         startup = [dict(app="x"*177+".desktop", background=True)]

@@ -101,7 +101,8 @@ def validate_shortcuts(keys):
 
 def defaults():
     return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
-                startup=[], quiet=None, pause_monitor=False, desks=4, names={str(i): "" for i in range(1, MAX_DESKS+1)},
+                startup=[], placement={}, quiet=None, pause_monitor=False, desks=4,
+                names={str(i): "" for i in range(1, MAX_DESKS+1)},
                 fixed=True, letters=True, hover=False, drag="Alt",
                 keys={k: ("Off" if k in OPTIONAL else v[1]) for k, v in BINDINGS.items()})
 
@@ -121,6 +122,23 @@ def validate_startup(entries):
         if app in seen:
             raise ValueError("Приложение уже добавлено")
         seen.add(app)
+
+
+def valid_app_id(app):
+    # The switcher and recovery controls must always open on the current desk.
+    return (isinstance(app, str) and app not in {"atom-launcher", "atom-windows", "atom-logout",
+                                                "atom-controls", "atom-settings", "atom-profiles"}
+            and bool(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,211}", app)))
+
+
+def validate_placement(rules):
+    if not isinstance(rules, dict) or len(rules) > 32:
+        raise ValueError("Можно назначить рабочий стол для 32 программ.")
+    for app, desk in rules.items():
+        if not valid_app_id(app):
+            raise ValueError("Выбери программу или укажи её идентификатор Wayland.")
+        if type(desk) is not int or not 1 <= desk <= MAX_DESKS:
+            raise ValueError("Неверный номер рабочего стола.")
 
 
 def validate(cfg):
@@ -143,6 +161,7 @@ def validate(cfg):
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
     validate_startup(cfg["startup"])
+    validate_placement(cfg["placement"])
     if cfg["quiet"] is not None and type(cfg["quiet"]) is not bool:
         raise ValueError("Неверный режим уведомлений")
     validate_shortcuts(cfg["keys"])
@@ -171,7 +190,7 @@ def read_profile(path):
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
         initial = defaults()
-        for field in ("pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
+        for field in ("placement", "pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
     if isinstance(keys, dict):
@@ -268,6 +287,11 @@ def config(cfg, directory):
         if cfg["letters"] and binding != "Off":
             mod, letter = split_shortcut(binding)
             lines.append(f"bindsym --no-repeat --to-code {MODIFIERS[mod]}+{letter.lower()} {command}")
+    # Native Sway rules affect only new windows. There is no resident watcher.
+    for app, desk in sorted(cfg["placement"].items()):
+        if desk <= cfg["desks"]:
+            exact = app.replace(".", r"\.").replace("+", r"\+")
+            lines.append(f'assign [app_id="^{exact}$"] {desk}')
     if cfg["mode"] == 0:
         lines.append("for_window [all] floating enable")
     elif cfg["mode"] == 2:

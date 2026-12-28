@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox, Q
                              QScrollArea, QSlider, QStackedWidget,
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
+import shortcuts
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
@@ -131,7 +132,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.9.1", "caption")
+        self.version = text("  ATOM   /   0.10.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -391,16 +392,7 @@ class Center(QWidget):
                 content.addLayout(line(text("Окна и столы", "label"), None, button("Дополнить", self.extend_keys)))
                 content.addWidget(text("«Дополнить» назначает свободные сочетания Ctrl + Alt с буквами. "
                                        "Твои назначения сохранятся. Нажми «Отменить», чтобы вернуть прошлые настройки.", "dim", True))
-            mods = QComboBox()
-            for group in prefs.MODIFIERS:
-                mods.addItem(group.replace("+", " + "), group)
-            mods.addItem("Отключено", "Off")
-            mods.setAccessibleName(title + " · модификатор")
-            combo = QComboBox()
-            combo.addItems(list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
-            combo.setAccessibleName(title + " · клавиша")
-            for control in (mods, combo):
-                control.activated[int].connect(lambda _, k=action: self.read_key(k))
+            mods, combo = shortcuts.controls(action, self.read_key)
             self.combos[action] = combo
             self.modifiers[action] = mods
             content.addLayout(line(text(title, "", True), None, mods, combo))
@@ -416,7 +408,7 @@ class Center(QWidget):
     def system(self, box):
         box.addLayout(line(text("Система", "h1"), None,
                            button("Профили", lambda: self.start_tool("profiles"))))
-        box.addWidget(text("Atom Desktop   /   0.9.1", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.10.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -480,28 +472,10 @@ class Center(QWidget):
         self.reset(dict(self.cfg, fixed=True, letters=True, keys=prefs.defaults()["keys"]))
 
     def show_key(self, action):
-        value = self.cfg["keys"][action]
-        if value == "Off":
-            mod, letter = "Off", prefs.BINDINGS[action][1]
-        else:
-            mod, letter = prefs.split_shortcut(value)
-        control = self.modifiers[action]
-        control.setCurrentIndex(control.findData(mod))
-        self.combos[action].setCurrentText(letter)
-        self.combos[action].setEnabled(mod != "Off")
+        shortcuts.display(self.cfg["keys"], action, self.modifiers[action], self.combos[action])
 
     def read_key(self, action):
-        mod = self.modifiers[action].currentData()
-        letter = self.combos[action].currentText()
-        keys = self.cfg["keys"]
-        if keys[action] == "Off" and mod != "Off":
-            # The old letter may have been reassigned while this shortcut was off.
-            for candidate in letter + "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-                binding = prefs.shortcut(mod, candidate)
-                if binding != "Super+L" and binding not in keys.values():
-                    letter = candidate
-                    break
-        self.key(action, prefs.shortcut(mod, letter))
+        self.key(action, shortcuts.binding(self.cfg["keys"], action, self.modifiers[action], self.combos[action]))
 
     def key(self, action, binding):
         draft = dict(self.cfg["keys"])
@@ -676,7 +650,7 @@ def main(argv):
             window = Controls()
         elif action == "profiles":
             from profiles import Profiles
-            window = Profiles()
+            window = Profiles(argv[1] if len(argv) == 2 else None)
         elif action == "apps":
             from apps import Apps
             window = Apps()

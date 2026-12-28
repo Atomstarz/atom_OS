@@ -132,6 +132,35 @@ def exercise_desks(tiled):
         print("Workspace controls OK, tiled =", tiled, flush=True)
 
 
+def exercise_placement(base):
+    """Match real new windows exactly and leave already-open terminals alone."""
+    exact = "org.atom.Test+Window"
+    other = "orgXatomXTest+Window"
+    with sway_ipc.session(runtime) as wm:
+        home = actions.current_desk(wm)
+        dest = 3 if home != 3 else 2
+        old = [(n["id"], space["num"]) for n, space, _ in actions.leaves(wm.request(sway_ipc.GET_TREE))
+               if n.get("app_id") == "foot"]
+    draft = dict(base, placement={"foot": dest, exact: dest})
+    profile.save(draft, base)
+    try:
+        with sway_ipc.session(runtime) as wm:
+            wm.command("exec foot --app-id=" + exact)
+            wm.command("exec foot --app-id=" + other)
+        wait_windows({exact, other})
+        with sway_ipc.session(runtime) as wm:
+            nodes = list(actions.leaves(wm.request(sway_ipc.GET_TREE)))
+            observed = {n.get("app_id"): (n["id"], space["num"]) for n, space, _ in nodes}
+            assert observed[exact][1] == dest and observed[other][1] == home, observed
+            assert not old or observed["foot"] == old[0], observed
+            assert actions.current_desk(wm) == home
+            for key in (exact, other):
+                actions.apply(wm, runtime, "close", observed[key][0])
+        print("Exact new-window workspace assignment OK", flush=True)
+    finally:
+        profile.save(base, draft)
+
+
 def check_notifications():
     marker = runtime / "notification-check"
     script = Path(__file__).with_name("check_notifications.py").resolve()
@@ -161,6 +190,7 @@ if profile.temporary_profile() != (os.getenv("ATOM_TEST_DAMAGED") == "1"):
     raise RuntimeError("Incorrect profile selected at startup")
 # Test custom bindings with a running Sway compositor, not only the parser.
 original = profile.load()
+exercise_placement(original)
 custom = dict(original, keys=dict(original["keys"], files="Super+T", terminal="Ctrl+Alt+T",
                                  monitor="Ctrl+Super+M", cycle="Alt+Shift+T", close="Super+Shift+T",
                                  float="Off"))

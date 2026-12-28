@@ -1,5 +1,6 @@
 """Keyboard-first launcher, window list and explicit session exit."""
 from pathlib import Path
+from typing import NamedTuple
 import os
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ BUILTINS = (
     ("Терминал", "terminal shell foot консоль", "utilities-terminal", ("foot",)),
     ("Файлы", "files папки", "system-file-manager", ("atom-ui", "files")),
     ("Настройки", "settings клавиши оформление", "preferences-system", ("atom-ui", "settings")),
-    ("Профили", "profiles gaming developer daily режимы автозапуск импорт экспорт",
+    ("Профили", "profiles режимы автозапуск импорт экспорт",
      "preferences-desktop", ("atom-ui", "profiles")),
     ("Менеджер приложений", "apps packages apt программы магазин пакеты установить удалить обновления",
      "system-software-install", ("atom-ui", "apps")),
@@ -65,12 +66,33 @@ def installed():
         yield app.get_display_name(), terms, next(iter(names), "application-x-executable"), app
 
 
+class ProfileTarget(NamedTuple):
+    binary: str
+    action: str
+    ident: str
+
+
+def profile_results():
+    # Keep names as display data. Only built-in keys and local UUIDs reach argv.
+    import presets
+    try:
+        saved, _ = presets.library()
+    except OSError:
+        saved = {}
+    names = {"developer": "Developer", "gaming": "Gaming", "daily": "Daily"}
+    names.update((key, preset.name) for key, preset in saved.items())
+    aliases = {"gaming": "игры игровой", "developer": "код разработка", "daily": "повседневный"}
+    for key, name in names.items():
+        yield ("Профиль  ·  " + name, "профили profiles " + aliases.get(key, ""), "preferences-desktop",
+               ProfileTarget(str(HERE/"atom-ui"), "profiles", key))
+
+
 class Catalog(QThread):
     ready = pyqtSignal(object)
 
     def run(self):
         try:
-            self.ready.emit(list(installed()))
+            self.ready.emit([*installed(), *profile_results()])
         except (ImportError, OSError, RuntimeError) as err:
             self.ready.emit(str(err))
 
@@ -321,6 +343,9 @@ class Launcher(QWidget):
         self.view.setUpdatesEnabled(False)
         self.view.clear()
         self.results = matches(self.entries, query, self.index)
+        if not self.switch and not query.strip():
+            # The normal application list has a single Profiles entry.
+            self.results = [row for row in self.results if not isinstance(row[3], ProfileTarget)]
         for title, _, icon, target in self.results:
             if icon not in self.icons:
                 self.icons[icon] = QIcon.fromTheme(icon, self.default_icon)

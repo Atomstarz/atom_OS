@@ -2,36 +2,16 @@
 from copy import deepcopy
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
-                             QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout,
+                             QLineEdit, QListWidget, QListWidgetItem, QScrollArea,
                              QTabWidget, QVBoxLayout, QWidget)
 
 import atom_profile as prefs
 import presets
 import profile_start
-
-
-def label(value="", kind="dim"):
-    w = QLabel(value)
-    w.setTextFormat(Qt.PlainText)
-    w.setObjectName(kind)
-    w.setWordWrap(True)
-    return w
-
-
-def button(name, fn, kind=""):
-    w = QPushButton(name)
-    w.setObjectName(kind)
-    w.setAutoDefault(False)
-    w.clicked.connect(lambda: fn())
-    return w
-
-
-def combo(options, index):
-    w = QComboBox()
-    w.addItems(options)
-    w.setCurrentIndex(index)
-    return w
+from placement import Placement
+from profile_widgets import button, combo, label
+from profile_controls import Input, Names
 
 
 class Editor(QDialog):
@@ -76,6 +56,7 @@ class Editor(QDialog):
         sections.addStretch()
         self.options()
         self.startup()
+        self.placement = Placement(self, self.page("По столам"))
         self.tabs.currentChanged.connect(self.load_apps)
         for checkbox in self.choices.values():
             checkbox.toggled.connect(self.sync)
@@ -134,27 +115,31 @@ class Editor(QDialog):
         form.addRow("Старт Atom", self.welcome)
         self.desks = combo([str(i) for i in range(1, prefs.MAX_DESKS+1)], cfg["desks"]-1)
         self.desks.setAccessibleName("Количество рабочих столов")
-        self.names = button("Взять текущие названия", lambda: self.use_current("desktops"))
+        self.names = button("Названия…", lambda: self.section("desktops"))
         desktops = QHBoxLayout()
         desktops.setSpacing(8)
         desktops.addWidget(self.desks)
         desktops.addWidget(self.names)
         form.addRow("Рабочие столы", desktops)
-        self.keys = button("Взять текущие назначения", lambda: self.use_current("input"))
+        self.keys = button("Настроить…", lambda: self.section("input"))
         form.addRow("Мышь и клавиши", self.keys)
         box.addLayout(form)
         box.addWidget(label("Недоступные разделы можно включить на первой вкладке. "
-                            "Для новых назначений сначала примени их в настройках Atom."))
+                            "Названия столов появятся и на вкладке «По столам»."))
         box.addStretch()
         self.fields = {"windows": [self.mode, self.gap], "appearance": [self.scene, self.color],
                        "resources": [self.power, self.pause_monitor], "notifications": [self.quiet],
                        "input": [self.keys], "desktops": [self.desks, self.names],
                        "welcome": [self.welcome]}
 
-    def use_current(self, key):
-        for field in (("names",) if key == "desktops" else presets.GROUPS[key][1]):
-            self.draft[field] = deepcopy(self.base[field])
-        self.note.setText("Скопированы текущие настройки из раздела «" + presets.GROUPS[key][0] + "».")
+    def section(self, key):
+        dialog = (Names if key == "desktops" else Input)(self)
+        if dialog.exec_() == QDialog.Accepted:
+            self.draft.update(dialog.data)
+            if key == "desktops":
+                self.placement.sync()
+            self.note.setText("Изменён раздел «" + presets.GROUPS[key][0] + "». Сохрани профиль.")
+        dialog.deleteLater()
 
     def startup(self):
         box = self.page("Автозапуск")
@@ -186,6 +171,8 @@ class Editor(QDialog):
         self.refresh_apps()
 
     def load_apps(self, index):
+        if index == 3:
+            self.placement.discover()
         if index != 2 or self.catalog_loaded:
             return
         self.catalog_loaded = True
@@ -256,7 +243,7 @@ class Editor(QDialog):
                    power=self.power.currentIndex(), pause_monitor=self.pause_monitor.isChecked(),
                    scene=self.scene.currentIndex(),
                    accent=prefs.ACCENTS[self.color.currentIndex()], desks=self.desks.currentIndex()+1,
-                   welcome=self.welcome.isChecked(), startup=self.entries,
+                   welcome=self.welcome.isChecked(), startup=self.entries, placement=self.placement.rules,
                    quiet=list(presets.QUIET)[self.quiet.currentIndex()])
         return presets.capture(self.name.text().strip(), cfg,
                                (key for key, box in self.choices.items() if box.isChecked()))
