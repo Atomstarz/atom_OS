@@ -54,6 +54,25 @@ def batteries(root=Path("/sys/class/power_supply")):
         yield label
 
 
+def process_fields(status):
+    """Read only the three fields we display from a /proc/PID/status snapshot."""
+    def kb(field):
+        pos = status.find(field)
+        if pos < 0:
+            return 0  # Kernel threads have no userspace mapping.
+        start = pos + len(field)
+        end = status.find(b"\n", start)
+        parts = status[start:end if end >= 0 else None].split()
+        if len(parts) != 2 or parts[1] != b"kB":
+            return 0
+        return int(parts[0])
+
+    name = status.split(b"\n", 1)[0]
+    if not name.startswith(b"Name:"):
+        raise ValueError("Нет имени процесса")
+    return name[5:].strip().decode(errors="replace"), kb(b"\nVmRSS:"), kb(b"\nVmSwap:")
+
+
 def snapshot(proc=Path("/proc"), details=False):
     mem = kib((proc/"meminfo").read_text())
     if details:
@@ -63,12 +82,10 @@ def snapshot(proc=Path("/proc"), details=False):
         if not path.name.isdecimal():
             continue
         try:
-            status = (path/"status").read_text(errors="replace")
-            name = status.splitlines()[0].partition(":")[2].strip()
-            info = kib(status)
-            row = (int(path.name), name, info.get("VmRSS", 0))
+            name, rss, swap = process_fields((path/"status").read_bytes())
+            row = (int(path.name), name, rss)
             if details:
-                row += (info.get("VmSwap", 0), processes.proc_stat(path))
+                row += (swap, processes.proc_stat(path))
             rows.append(row)
         except (OSError, ValueError, IndexError):
             continue  # process vanished or its information isn't available

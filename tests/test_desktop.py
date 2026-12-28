@@ -181,6 +181,18 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(mem["MemTotal"], 4096)
         self.assertEqual(rows, [(10,"beta",1000),(5,"alpha",200)])
 
+    def test_process_fields_ignore_similar_keys_and_non_memory_units(self):
+        from monitor import process_fields
+        status = (b"Name:\tapp\xff\nNotVmRSS:\t12000 kB\nVmRSS:\t42 kB\n"
+                  b"VmData:\t888 kB\nVmSwap:\t7 kB")
+        self.assertEqual(process_fields(status), ("app\ufffd", 42, 7))
+        self.assertEqual(process_fields(b"Name: kworker\nVmRSS: 4 MB\n"), ("kworker", 0, 0))
+        self.assertEqual(process_fields(b"Name: alpha\nVmRSS: 1 kB"), ("alpha", 1, 0))
+        with self.assertRaises(ValueError):
+            process_fields(b"")
+        with self.assertRaises(ValueError):
+            process_fields(b"Name: vanished\nVmSwap: err kB")
+
     def test_file_creation_and_navigation(self):
         view = Files()
         self.addCleanup(view.deleteLater)
