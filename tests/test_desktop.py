@@ -237,9 +237,9 @@ class DesktopTest(unittest.TestCase):
             view.sampler.wait(3000)
             QTest.qWait(20)
             view.pause()
-            self.assertEqual(view.table.rowCount(), 2)
+            self.assertEqual(view.table.model().rowCount(), 2)
             view.search.setText("foot")
-            self.assertEqual(view.table.rowCount(), 1)
+            self.assertEqual(view.table.model().rowCount(), 1)
             view.close()
 
     def test_file_shortcuts_not_captured_by_compositor(self):

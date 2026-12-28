@@ -4,9 +4,9 @@ import shutil
 import time
 import atom_profile as prefs
 import processes
-from PyQt5.QtCore import QEvent, QThread, QTimer, Qt, pyqtSignal
+from PyQt5.QtCore import QAbstractTableModel, QModelIndex, QEvent, QThread, QTimer, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                             QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QMessageBox)
+                             QTableView, QHeaderView, QLineEdit, QMessageBox)
 
 
 def kib(data):
@@ -77,13 +77,65 @@ def snapshot(proc=Path("/proc"), details=False):
 
 
 class Sampler(QThread):
-    result = pyqtSignal(object)
+    result = pyqtSignal(int, object)
+    generation = 0
 
     def run(self):
         try:
-            self.result.emit(snapshot(details=True))
+            self.result.emit(self.generation, snapshot(details=True))
         except (OSError, ValueError) as err:
-            self.result.emit(str(err))
+            self.result.emit(self.generation, str(err))
+
+
+class ProcessTable(QAbstractTableModel):
+    """Keep tuples for the current snapshot. Qt requests only visible cells."""
+    headers = ("PID", "Процесс", "RAM · МиБ", "Swap · МиБ", "CPU · %", "Nice")
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.headers)
+
+    def headerData(self, section, orientation, role):
+        if orientation == Qt.Horizontal and 0 <= section < len(self.headers):
+            if role == Qt.DisplayRole:
+                return self.headers[section]
+            if role == Qt.ToolTipRole:
+                if section == 4:
+                    return "100% = одно полностью занятое ядро. Нужны два замера."
+                if section == 5:
+                    return "Чем больше число, тем ниже приоритет основного потока."
+
+    def data(self, index, role):
+        if not index.isValid() or not 0 <= index.row() < len(self.rows):
+            return None
+        row = self.rows[index.row()]
+        if role == Qt.DisplayRole:
+            value = row[index.column()]
+            return "—" if value is None else value
+        if role == Qt.UserRole:
+            return row[0], row[6]
+
+    def replace(self, rows, query, column, order):
+        query = query.strip().casefold()
+        visible = [r for r in rows if not query or query in r[1].casefold() or query in str(r[0])]
+        reverse = order == Qt.DescendingOrder
+
+        def key(row):
+            value = row[column]
+            if value is None:  # CPU without a baseline always comes last.
+                return float("-inf") if reverse else float("inf")
+            return value.casefold() if column == 1 else value
+
+        visible.sort(key=key, reverse=reverse)
+        self.beginResetModel()
+        self.rows = visible
+        self.endResetModel()
 
 
 class Monitor(QWidget):
@@ -105,6 +157,7 @@ class Monitor(QWidget):
         top.addStretch()
         self.toggle = QPushButton("Пауза")
         self.toggle.clicked.connect(self.pause)
+        self.toggle.setToolTip("Приостановить опрос. После продолжения CPU появится со второго замера.")
         top.addWidget(self.toggle)
         box.addLayout(top)
         self.summary = QLabel("Чтение показателей…")
@@ -116,19 +169,25 @@ class Monitor(QWidget):
         self.search.setPlaceholderText("Имя процесса или PID")
         self.search.textChanged.connect(self.render)
         box.addWidget(self.search)
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["PID", "Процесс", "RAM · МиБ", "Swap · МиБ", "CPU · %", "Nice"])
-        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table = QTableView()
+        self.table.setObjectName("processes")
+        self.table.setAccessibleName("Процессы системы")
+        self.model = ProcessTable(self)
+        self.table.setModel(self.model)
+        self.table.setShowGrid(False)
+        self.table.setSelectionMode(QTableView.SingleSelection)
         self.table.setColumnWidth(0, 76)
         self.table.setColumnWidth(3, 112)
         self.table.setColumnWidth(5, 65)
-        self.table.horizontalHeaderItem(4).setToolTip("100% = одно полностью занятое ядро. Нужны два замера.")
-        self.table.horizontalHeaderItem(5).setToolTip("Чем больше число, тем ниже приоритет основного потока.")
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.verticalHeader().hide()
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.sortItems(2, Qt.DescendingOrder)
+        self.table.setSelectionBehavior(QTableView.SelectRows)
+        self.table.setEditTriggers(QTableView.NoEditTriggers)
+        header = self.table.horizontalHeader()
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(2, Qt.DescendingOrder)
+        header.sortIndicatorChanged.connect(self.render)
         box.addWidget(self.table)
         self.note = QLabel()
         self.note.setObjectName("dim")
@@ -143,11 +202,13 @@ class Monitor(QWidget):
         tools.addWidget(self.lower)
         tools.addWidget(self.end)
         box.addLayout(tools)
-        self.table.itemSelectionChanged.connect(self.selection)
+        self.table.selectionModel().selectionChanged.connect(self.selection)
         self.selection()
         self.auto_paused = False
+        self.generation = 0
         self.sampler = Sampler(self)
-        self.sampler.result.connect(self.update_data)
+        self.sampler.result.connect(self.received)
+        self.sampler.finished.connect(self.finished)
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
         self.timer.timeout.connect(self.sample)
@@ -171,6 +232,7 @@ class Monitor(QWidget):
         if inactive:
             if not self.auto_paused:
                 self.auto_paused = True
+                self.generation += 1
                 self.note.setText("Фоновая пауза · выбери это окно, чтобы возобновить сбор данных.")
             return
         if self.auto_paused:
@@ -179,13 +241,23 @@ class Monitor(QWidget):
             self.previous.clear()
             self.auto_paused = False
         if not self.sampler.isRunning():
+            self.sampler.generation = self.generation
             self.sampler.start()
+
+    def finished(self):
+        if self.sampler.generation != self.generation and self.timer.isActive() and not self.auto_paused:
+            self.sample()
 
     def changeEvent(self, event):
         super().changeEvent(event)
         if (event.type() == QEvent.ActivationChange and self.isActiveWindow()
                 and getattr(self, "auto_paused", False) and self.timer.isActive()):
             self.sample()
+
+    def received(self, generation, data):
+        # A queued sample can finish after the user has pressed Pause.
+        if generation == self.generation and self.timer.isActive() and not self.auto_paused:
+            self.update_data(data)
 
     def update_data(self, data):
         if isinstance(data, str):
@@ -198,7 +270,7 @@ class Monitor(QWidget):
         for pid, name, rss, swap, stat in rows:
             stats[pid] = stat
             cpu = processes.usage(self.previous.get(pid), stat, now-self.last)
-            self.rows.append((pid, name, round(rss/1024, 1), round(swap/1024, 1), cpu, stat.nice))
+            self.rows.append((pid, name, round(rss/1024, 1), round(swap/1024, 1), cpu, stat.nice, stat.start))
         self.previous = stats
         self.last = now
         total = mem.get("MemTotal", 0)
@@ -212,54 +284,44 @@ class Monitor(QWidget):
         self.render()
 
     def render(self):
-        query = self.search.text().casefold()
         table = self.table
-        filtered = [r for r in self.rows if query in r[1].casefold() or query in str(r[0])]
+        header = table.horizontalHeader()
+        selected = self.selected()
         scroll = table.verticalScrollBar().value()
-        current = table.item(table.currentRow(), 0)
-        selected = current.data(Qt.UserRole) if current and current.isSelected() else None
-        table.setUpdatesEnabled(False)
-        table.setSortingEnabled(False)
-        table.blockSignals(True)
-        table.clearSelection()
-        table.setRowCount(len(filtered))
-        restore = None
-        for i, row in enumerate(filtered):
-            pid = row[0]
-            key = (pid, self.previous[pid].start)
-            for col, value in enumerate(row):
-                item = table.item(i, col)
-                if item is None:
-                    item = QTableWidgetItem()
-                    table.setItem(i, col, item)
-                item.setData(Qt.DisplayRole, value)
-                if col == 0:
-                    item.setData(Qt.UserRole, key)
-                    if key == selected:
-                        restore = item
-        table.setSortingEnabled(True)
-        if restore:
-            table.selectRow(restore.row())
-        table.blockSignals(False)
+        self.model.replace(self.rows, self.search.text(), header.sortIndicatorSection(),
+                           header.sortIndicatorOrder())
+        if selected is not None:
+            for i, row in enumerate(self.model.rows):
+                if (row[0], row[6]) == selected:
+                    table.selectRow(i)
+                    break
         self.selection()
         table.verticalScrollBar().setValue(scroll)
-        table.setUpdatesEnabled(True)
+        self.describe()
+
+    def describe(self):
         rate = f"Раз в {self.timer.interval()//1000} с" if self.timer.isActive() else "Пауза"
         if self.auto_paused and self.timer.isActive():
             rate = "Пауза в фоне"
-        self.note.setText(f"Показано {len(filtered)} из {len(self.rows)}   ·   RAM по RSS   ·   100% CPU = 1 ядро   ·   {rate}")
+        self.note.setText(f"Показано {len(self.model.rows)} из {len(self.rows)}   ·   RAM по RSS   ·   100% CPU = 1 ядро   ·   {rate}")
+
+    def selected(self):
+        index = self.table.currentIndex()
+        if index.isValid() and self.table.selectionModel().isSelected(index):
+            return index.data(Qt.UserRole)
+        return None
 
     def selection(self):
-        enabled = bool(self.table.selectedItems() and prefs.runtime())
+        enabled = bool(self.selected() and prefs.runtime())
         self.lower.setEnabled(enabled)
         self.end.setEnabled(enabled)
 
     def control(self, lower):
-        row = self.table.currentRow()
-        if row < 0 or not self.table.selectedItems():
+        selected = self.selected()
+        if selected is None:
             return
-        pid, start = self.table.item(row, 0).data(Qt.UserRole)
-        name = self.table.item(row, 1).text()
+        pid, start = selected
+        name = self.model.rows[self.table.currentIndex().row()][1]
         try:
             targets = processes.clients(pid, start)
             if lower:
@@ -287,12 +349,14 @@ class Monitor(QWidget):
     def pause(self):
         if self.timer.isActive():
             self.timer.stop()
+            self.generation += 1
             self.toggle.setText("Продолжить")
         else:
+            self.previous.clear()
             self.timer.start()
             self.toggle.setText("Пауза")
             self.sample()
-        self.render()
+        self.describe()
 
     def closeEvent(self, event):
         self.timer.stop()

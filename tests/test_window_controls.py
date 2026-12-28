@@ -201,10 +201,55 @@ class Controls(unittest.TestCase):
             rows[0] = (122, "a", 0, 0, stat)
             view.update_data(data)
             self.assertTrue(view.end.isEnabled())
-            self.assertEqual(view.table.currentRow(), 1)
+            self.assertEqual(view.table.currentIndex().row(), 1)
             rows[0] = (122, "a", 0, 0, stat._replace(start=3000))
             view.update_data(data)
             self.assertFalse(view.end.isEnabled())
+
+    def test_monitor_sort_by_cpu_keeps_selection_and_unknowns_last(self):
+        stat = processes.Stat(1, 0, 55, 0)
+        data = ({}, shutil.disk_usage(self.root), [(12, "one", 200, 0, stat), (123, "two", 100, 0, stat)])
+        with patch("monitor.Sampler.start"):
+            view = self.widget(Monitor())
+            view.update_data(data)
+            view.table.selectRow(0)
+            data[2].extend([(101, "new", 800, 0, stat)])
+            data[2][1] = (123, "two", 300, 0, stat._replace(ticks=10))
+            view.last -= 1
+            view.update_data(data)
+            header = view.table.horizontalHeader()
+            header.setSortIndicator(4, Qt.DescendingOrder)
+            self.assertEqual([r[0] for r in view.model.rows], [123, 12, 101])
+            self.assertEqual(view.model.index(2, 4).data(), "—")
+            header.setSortIndicator(4, Qt.AscendingOrder)
+            self.assertEqual([r[0] for r in view.model.rows], [12, 123, 101])
+            self.assertEqual(view.selected(), (12, 55))
+            view.search.setText(" TWO ")
+            self.assertEqual(view.model.rowCount(), 1)
+            self.assertIsNone(view.selected())
+            self.assertFalse(view.end.isEnabled())
+            view.search.clear()
+            self.assertIsNone(view.selected())
+
+    def test_monitor_ignores_stale_sample_across_pause_and_resets_cpu(self):
+        stat = processes.Stat(1, 0, 55, 0)
+        data = ({}, shutil.disk_usage(self.root), [(12, "one", 200, 0, stat)])
+        with patch("monitor.Sampler.start"):
+            view = self.widget(Monitor())
+            old = view.generation
+            view.received(old, data)
+            view.table.selectRow(0)
+            view.pause()
+            view.received(old, "late error")
+            self.assertNotEqual(view.summary.text(), "late error")
+            view.pause()
+            view.received(old, ({}, data[1], []))
+            self.assertEqual(view.selected(), (12, 55))
+            view.received(view.generation, data)
+            self.assertIsNone(view.model.rows[0][4])
+            view.last -= 1
+            view.received(view.generation, data)
+            self.assertEqual(view.model.rows[0][4], 0.0)
 
     def test_preview_close_and_restore_is_local(self):
         for mode in (0, 1, 2):
