@@ -158,6 +158,12 @@ class Library(Sandbox):
 
 
 class Startup(Sandbox):
+    def test_editor_present_and_missing(self):
+        for key in ("org.kde.kate.desktop", None):
+            with patch("presets.preferred_editor", return_value=key):
+                rows = presets.templates()["developer"].settings["startup"]
+                self.assertEqual([r["app"] for r in rows], ["terminal"] + ([key] if key else []))
+
     def test_priority_and_single_launch(self):
         rows = [dict(app="terminal", background=True), dict(app="files", background=False)]
         tree = dict(nodes=[dict(id=4, app_id="atom-files")])
@@ -262,6 +268,20 @@ class Interface(Sandbox):
             sample.assert_called_once_with()
             self.assertFalse(view.auto_paused)
 
+    def test_long_profile_and_desktop_id_fit_small_window(self):
+        startup = [dict(app="x"*177+".desktop", background=True)]
+        preset = presets.capture("Ж"*40, dict(self.base, startup=startup))
+        ident = presets.store(preset)
+        view = self.view(profiles.Profiles())
+        view.resize(570, 440)
+        view.reload(ident)
+        app.processEvents()
+        self.assertEqual(view.title.accessibleName(), preset.name)
+        self.assertLessEqual(view.minimumSizeHint().width(), 570)
+        self.assertLessEqual(view.scroll.widget().width(), view.scroll.viewport().width())
+        dialog = self.view(profiles.Confirm(view, preset, self.base))
+        self.assertIn(startup[0]["app"], dialog.details.toPlainText())
+
     def test_import_never_includes_startup_by_default(self):
         preset = presets.templates()["developer"]
         dialog = self.view(profile_editor.Editor(None, self.base, preset, importing=True, copy=True))
@@ -344,3 +364,86 @@ class CommandLine(Sandbox):
         self.command("export", "Gaming", str(destination), success=False)
         self.command("apply", "Gaming; echo bad", success=False)
         self.assertEqual(destination.read_bytes(), before)
+
+
+class Preview(Sandbox):
+    def setUp(self):
+        super().setUp()
+        import profile_trial
+        self.api = profile_trial
+        self.wm = self.session()
+        self.target = presets.templates()["developer"]
+
+    def test_timeout_and_disconnect_are_cancel(self):
+        reader, writer = os.pipe()
+        try:
+            self.assertFalse(self.api.decision(reader, seconds=.015))
+            os.write(writer, b"N")
+            self.assertFalse(self.api.decision(reader, seconds=.1))
+            os.write(writer, b"Y")
+            self.assertTrue(self.api.decision(reader, seconds=.1))
+        finally:
+            os.close(writer)
+        try:
+            self.assertFalse(self.api.decision(reader, seconds=.1))
+        finally:
+            os.close(reader)
+
+    def test_cancel_never_writes_private_files_or_starts_clients(self):
+        prefs.write(prefs.backup_path(), prefs.encode(dict(self.base, gap=26)))
+        paths = (prefs.profile_path(), prefs.backup_path())
+        original = [p.read_bytes() for p in paths]
+
+        def checking():
+            self.assertEqual(prefs.load(), self.base)
+            self.assertEqual(prefs.read_profile(self.root/"active.json"), self.target.overlay(self.base))
+            with self.assertRaisesRegex(ValueError, "проверку профиля"):
+                prefs.cycle()
+            return False
+
+        with patch("profile_start.effects") as effects:
+            result = self.api.trial(self.target, self.base, True, checking)
+            self.assertEqual(result, (False, []))
+            effects.assert_not_called()
+        self.assertEqual([p.read_bytes() for p in paths], original)
+        self.assertEqual(prefs.read_profile(self.root/"active.json"), self.base)
+        self.assertEqual((self.root/"sway.conf").read_text(), prefs.config(self.base, self.root))
+        self.assertFalse((self.root/"profile-trial").exists())
+
+    def test_broken_confirmation_pipe_rolls_back(self):
+        with self.assertRaises(BrokenPipeError):
+            self.api.trial(self.target, self.base, True, Mock(side_effect=BrokenPipeError))
+        self.assertEqual(prefs.read_profile(self.root/"active.json"), self.base)
+        self.assertFalse(prefs.backup_path().exists())
+
+    def test_keep_applies_effects_after_disk_commit(self):
+        def effects(cfg, notifications, start):
+            self.assertEqual(prefs.load(), cfg)
+            self.assertTrue(notifications)
+            self.assertTrue(start)
+            return ["ok"]
+
+        with patch("profile_start.effects", effects):
+            result = self.api.trial(self.target, self.base, True, lambda: True)
+        self.assertEqual(result, (True, ["ok"]))
+        self.assertEqual(prefs.read_profile(prefs.backup_path()), self.base)
+        self.assertEqual(prefs.load(), self.target.overlay(self.base))
+
+    def test_new_bindings_default_to_trial(self):
+        modified = dict(self.base, keys=dict(self.base["keys"], files="Super+J"))
+        dialog = profiles.Confirm(None, presets.capture("Input", modified), self.base)
+        self.assertTrue(dialog.preview.isChecked())
+        self.assertFalse(dialog.launch.isChecked())
+        dialog.deleteLater()
+
+    def test_restore_geometry_skips_replaced_and_pinned_windows(self):
+        info = dict(id=134, pid=3, app_id="foot", rect=dict(x=10, y=8, width=500, height=300))
+        tree = dict(type="workspace", num=1, floating_nodes=[info, dict(info, id=22, sticky=True)])
+        saved = self.api.geometry_snapshot(tree)
+        self.assertEqual(list(saved), [134])
+        self.wm.request.return_value = dict(tree, floating_nodes=[dict(info, pid=9)])
+        self.api.restore_geometry(self.root, saved)
+        self.wm.command.assert_not_called()
+        self.wm.request.return_value = tree
+        self.api.restore_geometry(self.root, saved)
+        self.assertIn("move absolute position 10 px 8 px", self.wm.command.call_args.args[0])

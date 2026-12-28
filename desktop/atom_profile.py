@@ -309,7 +309,12 @@ def locked():
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if runtime() and (runtime()/"profile-trial").exists():
+                raise ValueError("Сначала заверши проверку профиля.")
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
@@ -380,16 +385,18 @@ def store(cfg, previous):
     write(profile_path(), encode(cfg))
 
 
-def _save(cfg, previous):
+def _save(cfg, previous, *, persist=True):
     """Caller holds locked(). Roll back to the *live* state, not the disk draft."""
     directory = runtime()
     if directory is None:
+        if not persist:
+            raise ValueError("Нет сеанса для проверки профиля.")
         store(cfg, previous)
         return
     with sway_ipc.session(directory) as wm:
         active = read_profile(directory / "active.json")
         if active == cfg:
-            if previous != cfg or not profile_path().exists():
+            if persist and (previous != cfg or not profile_path().exists()):
                 store(cfg, previous)
             return
         ensure_scene(cfg["scene"], directory)
@@ -401,7 +408,7 @@ def _save(cfg, previous):
             write(directory / "active.json", encode(cfg))
             write(directory / "mode", MODES[cfg["mode"]])
             write(directory / "power", str(cfg["power"]))
-            if previous != cfg:
+            if persist and previous != cfg:
                 store(cfg, previous)
         except (ValueError, OSError) as exc:
             try:

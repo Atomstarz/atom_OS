@@ -68,10 +68,34 @@ def capture(name, config, groups=GROUPS):
     return Preset(name, data).validate()
 
 
+EDITORS = ("org.kde.kate.desktop", "code.desktop", "codium.desktop", "geany.desktop",
+           "org.kde.kwrite.desktop", "org.xfce.mousepad.desktop", "mousepad.desktop",
+           "org.gnome.TextEditor.desktop", "org.gnome.gedit.desktop")
+
+
+def preferred_editor():
+    # Use the preferred plain-text handler only when it is a known editor.
+    # No MIME association supplied by an imported profile is used.
+    from gi.repository import Gio
+    default = Gio.AppInfo.get_default_for_type("text/plain", False)
+    first = default.get_id() if default else None
+    for key in ((first,) if first in EDITORS else ()) + EDITORS:
+        try:
+            item = Gio.DesktopAppInfo.new(key)
+        except TypeError:  # PyGObject raises for constructors returning NULL
+            continue
+        if item and item.should_show():
+            return key
+    return None
+
+
 def templates():
     base = prefs.defaults()
-    dev = dict(base, mode=1, gap=8, power=1, welcome=False, quiet=False,
-               startup=[dict(app="terminal", background=False)])
+    launch = [dict(app="terminal", background=False)]
+    editor = preferred_editor()
+    if editor:
+        launch.append(dict(app=editor, background=False))
+    dev = dict(base, mode=1, gap=8, power=1, welcome=False, quiet=False, startup=launch)
     gaming = dict(base, gap=0, power=2, pause_monitor=True, welcome=False, quiet=True)
     daily = dict(base, welcome=False, quiet=False)
     return {"developer": capture("Developer", dev, BASIC),
@@ -190,8 +214,8 @@ def store(preset, ident=None, expected=None):
         saved, _ = library()
         if ident is not None and (expected is None or saved.get(ident) != expected):
             raise ValueError("Профиль изменён в другом окне. Обнови список.")
-        taken = [item.name.casefold() for key, item in {**templates(), **saved}.items() if key != ident]
-        if preset.name.casefold() in taken + ["текущие", "до изменения"]:
+        taken = [item.name.casefold() for key, item in saved.items() if key != ident]
+        if preset.name.casefold() in taken + ["текущие", "до изменения", "developer", "gaming", "daily"]:
             raise ValueError("Профиль с таким названием уже есть.")
         ident = ident or uuid4().hex
         prefs.write(path_for(ident), raw)

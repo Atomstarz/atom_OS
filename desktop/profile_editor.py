@@ -163,6 +163,7 @@ class Editor(QDialog):
         box.addWidget(self.autostart)
         self.apps = QListWidget()
         self.apps.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.apps.setTextElideMode(Qt.ElideMiddle)
         self.apps.setMinimumHeight(85)
         box.addWidget(self.apps)
         row = QHBoxLayout()
@@ -214,6 +215,7 @@ class Editor(QDialog):
                 name += "   ·   фон"
             item = QListWidgetItem(name)
             item.setData(Qt.AccessibleDescriptionRole, key)
+            item.setToolTip(key)
             self.apps.addItem(item)
         self.apps.setCurrentRow(min(selected, len(self.entries)-1))
         self.selection()

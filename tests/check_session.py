@@ -137,7 +137,7 @@ def check_notifications():
     script = Path(__file__).with_name("check_notifications.py").resolve()
     with sway_ipc.session(runtime) as wm:
         wm.command("exec /usr/bin/python3 " + shlex.quote(str(script)))
-    end = time.monotonic() + 14
+    end = time.monotonic() + 30
     while not marker.exists() or not marker.stat().st_size:
         if time.monotonic() >= end:
             raise RuntimeError("Timed out checking the private notification service")
@@ -147,7 +147,7 @@ def check_notifications():
         raise RuntimeError(result)
     print("Mako quiet mode, urgency, dismissal and history OK", flush=True)
     if not profile.temporary_profile():
-        print("Profile startup, background priority, live switch and manual mode restore OK", flush=True)
+        print("Profile startup, background priority, live switch, preview rollback and manual mode restore OK", flush=True)
 
 
 find_socket()

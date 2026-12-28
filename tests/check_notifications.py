@@ -61,13 +61,49 @@ def exercise_profiles(backend):
     profile_start.login()  # a second call must not open another terminal
     assert not profile_start.activate(presets.templates()["gaming"], original)
     assert backend.notifications().enabled and prefs.load()["power"] == 2
-    notes = profile_start.activate(presets.templates()["developer"], prefs.load(), start=True)
+    # Do not open a user's editor while checking duplicate prevention.
+    dev = presets.templates()["developer"]
+    terminal = presets.Preset(dev.name, dict(dev.settings, startup=dev.settings["startup"][:1]))
+    notes = profile_start.activate(terminal, prefs.load(), start=True)
     assert len(notes) == 1 and "уже открыто" in notes[0], notes
     assert not backend.notifications().enabled and prefs.load()["mode"] == 1
     assert not profile_start.activate(presets.capture("Original", original), prefs.load())
     assert prefs.load() == original and not backend.notifications().enabled
     assert not (prefs.runtime()/"manual-quiet").exists()
     assert [n["id"] for n in terminals()] == [first["id"]]
+    exercise_preview(original, presets.templates()["developer"])
+    assert [n["id"] for n in terminals()] == [first["id"]]
+
+
+def exercise_preview(base, proposal):
+    """Disconnect the UI pipe mid-preview. The supervisor must restore live state."""
+    import atom_profile as prefs
+    import json
+    import select
+    import subprocess
+    original = prefs.profile_path().read_bytes()
+    backup = prefs.backup_path().read_bytes()
+    trial = Path(os.environ["ATOM_ROOT"])/"desktop"/"profile_trial.py"
+    payload = json.dumps([base, proposal.name, proposal.settings, False]) + "\n"
+    child = subprocess.Popen(["/usr/bin/python3", str(trial)], text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        child.stdin.write(payload)
+        child.stdin.flush()
+        assert select.select([child.stdout], [], [], 6)[0]
+        assert child.stdout.readline().strip() == "READY"
+        assert prefs.read_profile(prefs.runtime()/"active.json") == proposal.overlay(base)
+        assert prefs.profile_path().read_bytes() == original
+    finally:
+        child.stdin.close()
+        child.wait(timeout=8)
+    assert child.returncode == 0
+    assert json.loads(child.stdout.readline()) == [False, []]
+    child.stdout.close()
+    assert prefs.profile_path().read_bytes() == original
+    assert prefs.backup_path().read_bytes() == backup
+    assert prefs.read_profile(prefs.runtime()/"active.json") == base
+    assert not (prefs.runtime()/"profile-trial").exists()
 
 
 try:

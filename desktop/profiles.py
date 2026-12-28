@@ -1,24 +1,52 @@
 """Profile library, change preview, and live switching for Atom."""
+from html import escape
+import json
+import re
 from pathlib import Path
+import time
 
-from PyQt5.QtCore import Qt, QThread, QSize
+from PyQt5.QtCore import Qt, QThread, QSize, QProcess, QTimer
 from PyQt5.QtGui import QKeySequence
-from PyQt5.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QListWidget,
-                             QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QShortcut,
+from PyQt5.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
+                             QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QShortcut, QSizePolicy,
                              QVBoxLayout, QWidget)
 
 import atom_profile as prefs
 import presets
 import profile_start
+from profile_trial import SECONDS
 from profile_editor import Editor, label, button
 
 CAPTIONS = {
-    "developer": "Тайлинг для работы с кодом. В автозапуске терминал.",
+    "developer": "Тайлинг для работы с кодом. В автозапуске терминал и доступный редактор.",
     "gaming": "Меньше фоновых обновлений Atom. Срочные уведомления остаются видны.",
     "daily": "Свободные окна и автоматическая экономия при питании от батареи.",
     "current": "Сохранённые настройки Atom. Создай свой профиль или перенеси их в файл.",
     "previous": "Настройки перед последним изменением. Можно вернуть их без выхода из Atom.",
 }
+
+
+class Heading(QLabel):
+    """Keep long user names readable without stretching the preview pane."""
+    def __init__(self, name=""):
+        super().__init__()
+        self.setTextFormat(Qt.PlainText)
+        self.setObjectName("h1")
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.set_name(name)
+
+    def set_name(self, name):
+        self.setAccessibleName(name)
+        self.setToolTip(escape(name))
+        self.elide()
+
+    def elide(self):
+        self.setText(self.fontMetrics().elidedText(self.accessibleName(), Qt.ElideRight,
+                                                   self.contentsRect().width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.elide()
 
 
 class Apply(QThread):
@@ -43,7 +71,7 @@ class Confirm(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(12)
-        layout.addWidget(label(preset.name, "h1"))
+        layout.addWidget(Heading(preset.name))
         live = bool(prefs.runtime())
         message = ("Открытые программы продолжат работу. Проверь изменения перед переключением."
                    if live else "Настройки вступят в силу при следующем входе в Atom.")
@@ -52,6 +80,15 @@ class Confirm(QDialog):
         self.details.setReadOnly(True)
         self.details.setPlainText(presets.detail(preset, base) or "Эти параметры уже сохранены.")
         layout.addWidget(self.details)
+        self.preview = QCheckBox(f"Проверить настройки {SECONDS} секунд с автоматическим возвратом")
+        has_trial = live and any(value != base[k] for k, value in preset.settings.items()
+                                 if k not in ("startup", "welcome", "quiet"))
+        self.preview.setVisible(has_trial)
+        self.preview.setChecked(has_trial and any(preset.settings.get(k, base[k]) != base[k]
+                                                for k in presets.GROUPS["input"][1]))
+        self.preview.setToolTip("При отмене или без ответа вернутся прежние настройки. "
+                                "Уведомления и автозапуск изменятся только после подтверждения.")
+        layout.addWidget(self.preview)
         self.launch = QCheckBox("Открыть программы из автозапуска сейчас")
         has_apps = bool(preset.settings.get("startup"))
         if has_apps:
@@ -64,10 +101,46 @@ class Confirm(QDialog):
         row.addStretch()
         cancel = button("Отмена", self.reject)
         row.addWidget(cancel)
-        row.addWidget(button("Применить" if live else "Сохранить для входа", self.accept, "primary"))
+        submit = button("Сохранить для входа", self.accept, "primary")
+        if live:
+            submit.setText("Проверить" if self.preview.isChecked() else "Применить")
+            self.preview.toggled.connect(lambda on: submit.setText("Проверить" if on else "Применить"))
+        row.addWidget(submit)
         layout.addLayout(row)
         cancel.setDefault(True)
         cancel.setFocus()
+
+
+class Countdown(QDialog):
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.setWindowTitle("Atom   /   Проверка настроек")
+        self.setMinimumWidth(390)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(18, 16, 18, 16)
+        box.setSpacing(12)
+        box.addWidget(label("Оставить настройки?", "h1"))
+        self.note = label("", "hint")
+        box.addWidget(self.note)
+        row = QHBoxLayout()
+        cancel = button("Вернуть сейчас", self.reject)
+        row.addWidget(cancel)
+        row.addWidget(button("Оставить", self.accept, "primary"))
+        box.addLayout(row)
+        cancel.setDefault(True)
+        cancel.setFocus()
+        self.deadline = time.monotonic() + SECONDS
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(250)
+        self.tick()
+
+    def tick(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            self.reject()
+        else:
+            self.note.setText(f"Автоматический возврат через {int(left)+1} с.")
 
 
 class Profiles(QWidget):
@@ -78,6 +151,7 @@ class Profiles(QWidget):
         self.resize(850, 592)
         self.setMinimumSize(568, 426)
         self.job = None
+        self.countdown = None
         self.items = {}
         self.base = None
         self.saved = {}
@@ -111,7 +185,7 @@ class Profiles(QWidget):
         right = QVBoxLayout()
         right.setSpacing(9)
         content.addLayout(right, 3)
-        self.title = label("", "h1")
+        self.title = Heading()
         self.summary = label("", "hint")
         right.addWidget(self.title)
         right.addWidget(self.summary)
@@ -170,6 +244,7 @@ class Profiles(QWidget):
                 target = key
             item.setSizeHint(QSize(0, 40))
             item.setData(Qt.UserRole, key)
+            item.setToolTip(escape(preset.name))
             if key == target:
                 selected = self.listing.count()
             self.listing.addItem(item)
@@ -184,8 +259,11 @@ class Profiles(QWidget):
         if key not in self.items:
             return
         preset = self.items[key]
-        self.title.setText(preset.name)
-        self.summary.setText(CAPTIONS.get(key, "Мой профиль · цветом выделены изменяемые параметры."))
+        self.title.set_name(preset.name)
+        caption = CAPTIONS.get(key, "Мой профиль · цветом выделены изменяемые параметры.")
+        if key == "developer" and len(preset.settings["startup"]) == 1:
+            caption = "Тайлинг и терминал. Редактор можно добавить в своей копии."
+        self.summary.setText(caption)
         self.edit_btn.setVisible(key in self.saved)
         self.delete.setEnabled(key in self.saved)
         self.copy.setText("Создать копию" if key not in self.saved else "Копия")
@@ -201,7 +279,10 @@ class Profiles(QWidget):
             field = label(title, "label")
             field.setMinimumWidth(92)
             row.addWidget(field, 2)
-            value = label(after, "hint" if changed else "dim")
+            # A long desktop ID must not push the entire value column off screen.
+            display = re.sub(r"(\S{14})(?=\S)", r"\1" + "\u200b", after)
+            value = label(display, "hint" if changed else "dim")
+            value.setAccessibleName(after)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)
             row.addWidget(value, 3)
             layout.addLayout(row)
@@ -287,14 +368,77 @@ class Profiles(QWidget):
         dialog = Confirm(self, preset, self.base)
         approved = dialog.exec_() == QDialog.Accepted
         start = dialog.launch.isChecked()
+        preview = dialog.preview.isChecked()
         dialog.deleteLater()
         if not approved:
+            return
+        if preview:
+            self.begin_trial(preset, start)
             return
         self.job = Apply(self, preset, self.base, start)
         self.job.finished.connect(self.finished)
         self.setEnabled(False)
         self.status.setText("Применяю настройки…")
         self.job.start()
+
+    def begin_trial(self, preset, start):
+        payload = json.dumps([self.base, preset.name, preset.settings, start], ensure_ascii=False)
+        self.trial_result = None
+        proc = self.job = QProcess(self)
+        proc.started.connect(lambda: proc.write((payload + "\n").encode("utf-8")))
+        proc.readyReadStandardOutput.connect(self.trial_output)
+        proc.errorOccurred.connect(self.trial_error)
+        proc.finished.connect(self.trial_finished)
+        self.status.setText("Запускаю временную проверку…")
+        self.setEnabled(False)
+        proc.start("/usr/bin/python3", [str(Path(__file__).with_name("profile_trial.py"))])
+
+    def trial_output(self):
+        while self.job and self.job.canReadLine():
+            line = bytes(self.job.readLine()).strip()
+            if line == b"READY" and self.countdown is None:
+                self.setEnabled(True)
+                self.countdown = Countdown(self)
+                self.countdown.finished.connect(self.answer_trial)
+                self.countdown.open()
+            elif line:
+                try:
+                    self.trial_result = json.loads(line)
+                except ValueError:
+                    self.trial_result = None
+
+    def answer_trial(self, result):
+        dialog = self.countdown
+        self.countdown = None
+        dialog.timer.stop()
+        dialog.deleteLater()
+        if self.job and self.job.state() == QProcess.Running:
+            self.setEnabled(False)
+            self.job.write(b"Y" if result == QDialog.Accepted else b"N")
+            self.job.closeWriteChannel()
+
+    def trial_error(self, code):
+        if code == QProcess.FailedToStart:
+            self.trial_finished(1, QProcess.CrashExit)
+
+    def trial_finished(self, code, status):
+        self.trial_output()
+        proc = self.job
+        self.job = None
+        if self.countdown:
+            self.countdown.reject()
+        self.setEnabled(True)
+        self.reload("current" if self.key() == "previous" else None)
+        if code or status != QProcess.NormalExit or self.trial_result is None:
+            error = bytes(proc.readAllStandardError()).decode(errors="replace").strip()
+            self.status.setText(error[-240:] or "Проверка прервана. Проверь настройки сеанса.")
+        else:
+            kept, notes = self.trial_result
+            from main import style
+            style(self.base)
+            result = "Профиль применён" if kept else "Возвращены прежние настройки"
+            self.status.setText(" · ".join([result] + notes))
+        proc.deleteLater()
 
     def finished(self):
         job = self.job
@@ -312,6 +456,8 @@ class Profiles(QWidget):
 
     def closeEvent(self, event):
         if self.job:
+            if self.countdown:
+                self.countdown.reject()
             event.ignore()
         else:
             event.accept()
