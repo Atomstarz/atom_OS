@@ -183,7 +183,9 @@ class Browser(QWidget):
         self.delay.setInterval(110)
         self.delay.timeout.connect(self.apply_filter)
         self.await_layout = False
+        self.loading = False
         self.request_select = False
+        self.model.directoryLoaded.connect(self.folder_ready)
         self.model.layoutChanged.connect(self.filter_ready)
         self.query.textChanged.connect(self.queue_filter)
         self.query.returnPressed.connect(self.focus_results)
@@ -230,19 +232,27 @@ class Browser(QWidget):
 
     def focus_results(self):
         self.apply_filter()
-        # The old list is still visible until QFileSystemModel finishes sorting.
-        if self.await_layout:
-            self.request_select = True
-        else:
-            self.select_first()
+        self.request_select = True
+        self.select_first()
+
+    def folder_ready(self, path):
+        if Path(path) == self.current:
+            self.loading = False
+            # Complete any queued sort before selecting from the last batch.
+            if self.request_select:
+                header = self.view.header()
+                self.model.sort(header.sortIndicatorSection(), header.sortIndicatorOrder())
+                self.select_first()
 
     def filter_ready(self):
         self.await_layout = False
-        if self.request_select:
-            self.request_select = False
-            self.select_first()
+        self.select_first()
 
     def select_first(self):
+        # A filter layout can finish before the folder's first batch has arrived.
+        if not self.request_select or self.loading or self.await_layout:
+            return
+        self.request_select = False
         if self.delay.isActive() or not self.query.hasFocus():
             return
         first = self.model.index(0, 0, self.view.rootIndex())
@@ -251,6 +261,7 @@ class Browser(QWidget):
             self.view.setFocus()
 
     def dismiss(self):
+        self.request_select = False
         self.findbar.hide()
         self.escape.setEnabled(False)
         self.query.clear()
@@ -264,6 +275,8 @@ class Browser(QWidget):
             self.forward.clear()
         if not self.findbar.isHidden():
             self.dismiss()
+        if self.current != path:
+            self.loading = True
         self.current = path
         self.view.setRootIndex(self.model.setRootPath(os.fspath(path)))
         self.view.clearSelection()

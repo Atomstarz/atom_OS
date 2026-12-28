@@ -228,6 +228,42 @@ class FileOperations(Work):
                 return
         self.fail(f"{actual} != {expected}")
 
+    def test_filter_enter_before_directory_loaded_waits_for_last_sorted_batch(self):
+        view = self.widget(files.Files())
+        # Press Enter before processing any of the model's queued file batches.
+        for folder, query, expected in ((self.source, "ТЕСТ", self.doc),
+                                        (self.dest, "report", self.dest/"report-000.txt")):
+            for n in range(299, -1, -1):
+                (folder/f"report-{n:03}.txt").touch()
+            view.go(folder)
+            page = view.page
+            page.find()
+            page.query.setText(query)
+            QTest.keyClick(page.query, Qt.Key_Return)
+            for _ in range(100):
+                QTest.qWait(15)
+                if view.selected():
+                    break
+            self.assertEqual(view.selected(), [expected])
+            self.assertTrue(page.view.hasFocus())
+
+    def test_pending_enter_does_not_follow_the_user_to_another_tab(self):
+        view = self.widget(files.Files())
+        view.go(self.source)
+        first = view.page
+        first.find()
+        first.query.setText("тест")
+        QTest.keyClick(first.query, Qt.Key_Return)
+        view.new_tab(self.dest)
+        for _ in range(100):
+            QTest.qWait(15)
+            if not first.request_select and not first.loading:
+                break
+        self.assertFalse(first.request_select)
+        self.assertFalse(first.view.selectionModel().hasSelection())
+        self.assertTrue(view.page.view.hasFocus())
+        self.assertEqual(view.current, self.dest)
+
     def test_filter_per_tab_and_enter_escape(self):
         (self.source/"ТЕСТЫ").mkdir()
         (self.source/"сводка").touch()
