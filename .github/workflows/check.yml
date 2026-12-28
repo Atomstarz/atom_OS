@@ -40,9 +40,10 @@ jobs:
           runuser -u tester -- sh -c 'cd /home/tester/atom && ATOM_INSTALLED=1 dbus-run-session -- tests/smoke.sh'
           runuser -u tester -- sh -c 'cd /home/tester/atom && ATOM_INSTALLED=1 ATOM_TEST_DAMAGED=1 dbus-run-session -- tests/smoke.sh'
           (cd dist && sha256sum *.deb > SHA256SUMS)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: atom-debian13-amd64
+          archive: true  # atom-desktop start expects a ZIP with the DEB and SHA256SUMS
           path: dist/
           if-no-files-found: error
       - name: Verify the new package through the updater
@@ -59,25 +60,27 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: atom-debian13-amd64
           path: dist
+          digest-mismatch: error
       - name: Assemble Debian Live in an isolated container
         run: live/make-iso
       - name: Boot the ISO and open the launcher
         run: |
+          (cd images && sha256sum -c SHA256SUMS)
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ovmf
           python3 live/boot-test.py images/atom-live-amd64.iso
           python3 live/boot-test.py images/atom-live-amd64.iso --efi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: atom-boot-check
           path: screens/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: atom-live-amd64
           path: images/

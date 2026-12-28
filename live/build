@@ -68,18 +68,26 @@ rm -f usr/sbin/policy-rc.d etc/apt/apt.conf.d/docker-* etc/dpkg/dpkg.cfg.d/docke
 cd /
 apt-get install -y --no-install-recommends squashfs-tools grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools
 mksquashfs /image /iso/live/filesystem.squashfs -noappend -no-progress -comp zstd -Xcompression-level 5 -processors 2
-cat >/iso/boot/grub/grub.cfg <<'GRUB'
+version=$(dpkg-query -W -f='${Version}' atom-desktop)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(\+build[0-9]+)?$ ]] || {
+    echo 'Unexpected Atom package version' >&2; exit 1
+}
+cat >/iso/boot/grub/grub.cfg <<GRUB
 set timeout=3
 set default=0
-menuentry 'Atom Desktop 0.9   /   Debian 13 Live' {
+menuentry 'Atom Desktop $version   /   Debian 13 Live' {
     linux /live/vmlinuz boot=live components console=ttyS0,115200 console=tty0
     initrd /live/initrd.img
 }
-menuentry 'Atom Desktop   /   Software rendering' {
+menuentry 'Atom Desktop $version   /   Software rendering' {
     linux /live/vmlinuz boot=live components atom.pixman console=ttyS0,115200 console=tty0
     initrd /live/initrd.img
 }
 GRUB
 grub-mkrescue -o /out/atom-live-amd64.iso /iso
+# Check the actual menu inside the image before publishing its checksum.
+xorriso -osirrox on -indev /out/atom-live-amd64.iso -extract /boot/grub/grub.cfg /tmp/atom-verified.cfg
+cmp /iso/boot/grub/grub.cfg /tmp/atom-verified.cfg
+echo "Verified Live boot menu for Atom $version"
 cd /out
 sha256sum atom-live-amd64.iso >SHA256SUMS
