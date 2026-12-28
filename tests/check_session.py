@@ -54,14 +54,25 @@ def wait_windows(ids, floating=None):
         time.sleep(.15)
 
 
-def file_window(wm, condition):
+def file_window(wm, condition, *, stable=False):
+    previous = None
     limit = time.monotonic() + 5
     while True:
         candidates = [item for item in actions.leaves(wm.request(sway_ipc.GET_TREE))
                       if item[0].get("app_id") == "atom-files"]
         item = candidates[0] if candidates else None
         if condition(item):
-            return item
+            # GET_TREE can expose a requested size before Qt has committed its
+            # Wayland buffer. Require the same geometry across two frames before
+            # sending an opposing resize. Keep the original bounds and timeout.
+            if not stable:
+                return item
+            state = (item[0]["id"], actions.rect(item[0]), item[0].get("geometry"), item[2])
+            if previous == state:
+                return item
+            previous = state
+        else:
+            previous = None
         if time.monotonic() > limit:
             raise RuntimeError(f"Unexpected files state: {item}")
         time.sleep(.08)
@@ -69,7 +80,7 @@ def file_window(wm, condition):
 
 def exercise_controls(tiled):
     with sway_ipc.session(runtime) as wm:
-        node, space, _ = file_window(wm, bool)
+        node, space, _ = file_window(wm, bool, stable=True)
         number = node["id"]
         original = actions.rect(node)
         x, _, width, _ = actions.rect(space)
@@ -78,15 +89,15 @@ def exercise_controls(tiled):
             actions.apply(wm, runtime, action, number=number)
 
         run("maximize")
-        file_window(wm, lambda item: item and item[2] and item[0]["rect"]["width"] >= width - 8)
+        file_window(wm, lambda item: item and item[2] and item[0]["rect"]["width"] >= width - 8, stable=True)
         run("maximize")
         file_window(wm, lambda item: item and item[2] != tiled and
-                    (tiled or abs(item[0]["rect"]["width"] - original[2]) < 8))
+                    (tiled or abs(item[0]["rect"]["width"] - original[2]) < 8), stable=True)
         if not tiled:
             run("left")
-            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x) < 8)
+            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x) < 8, stable=True)
             run("right")
-            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x - width//2) < 8)
+            file_window(wm, lambda item: item and abs(item[0]["rect"]["x"] - x - width//2) < 8, stable=True)
             run("center")
         run("minimize")
         file_window(wm, lambda item: item and actions.hidden(item[1]))
