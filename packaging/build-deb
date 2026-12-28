@@ -33,8 +33,12 @@ case "${1:-settings}" in
   session) exec "$ATOM_ROOT/atom-session" start ;;
   doctor|restore) exec /usr/bin/python3 "$ATOM_ROOT/desktop/maintenance.py" "$@" ;;
   bench) shift; exec /usr/bin/python3 "$ATOM_ROOT/desktop/bench.py" "$@" ;;
+  profiles)
+    shift
+    if [ "$#" -gt 0 ]; then exec /usr/bin/python3 "$ATOM_ROOT/desktop/profile_cli.py" "$@"; fi
+    exec "$ATOM_ROOT/desktop/atom-ui" profiles ;;
   settings|setup|controls|apps|files|launcher|monitor|windows|logout) exec "$ATOM_ROOT/desktop/atom-ui" "${1:-settings}" ;;
-  *) echo 'atom-desktop [start|session|safe|settings|setup|controls|apps|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
+  *) echo 'atom-desktop [start|session|safe|settings|setup|profiles|controls|apps|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
 esac
 LAUNCH
 chmod 755 "$out/usr/bin/atom-desktop"

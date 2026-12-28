@@ -126,7 +126,7 @@ fn click_action(line: &str) -> Option<&'static str> {
     if button.split([',', '}']).next()?.trim() != "1" {
         return None;
     }
-    ["launcher", "settings", "files", "controls", "monitor", "cycle", "logout", "windows",
+    ["launcher", "settings", "files", "controls", "profiles", "monitor", "cycle", "logout", "windows",
      "minimize", "maximize", "close"]
         .into_iter().find(|action| *action == name)
 }
@@ -242,6 +242,7 @@ fn status() -> Result<()> {
             block("files", "Файлы", normal),
             block("windows", "Окна", normal),
             block("controls", "Центр", mint),
+            block("profiles", "Профили", normal),
             block("cycle", mode.trim(), mint),
             block("monitor", &format!("CPU {cpu}   {mem}"), if pressure { "#ff998c" } else { normal }),
         ];
@@ -285,6 +286,7 @@ mod tests {
         assert_eq!(click_action(r#",{"name": "files","button":1}"#), Some("files"));
         assert_eq!(click_action(r#"{"name":"other"}"#), None);
         assert_eq!(click_action(r#"{"name":"controls","button":1}"#), Some("controls"));
+        assert_eq!(click_action(r#"{"name":"profiles","button":1}"#), Some("profiles"));
         assert_eq!(click_action("["), None);
     }
     #[test]

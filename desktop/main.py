@@ -131,7 +131,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.8.0", "caption")
+        self.version = text("  ATOM   /   0.9.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -414,8 +414,9 @@ class Center(QWidget):
         box.addWidget(text("Alt + Space   ·   Приложения       Alt + Tab   ·   Окна       Alt + Shift + Esc   ·   Выход", "hint", True))
 
     def system(self, box):
-        box.addWidget(text("Система", "h1"))
-        box.addWidget(text("Atom Desktop   /   0.8.0", "hint"))
+        box.addLayout(line(text("Система", "h1"), None,
+                           button("Профили", lambda: self.start_tool("profiles"))))
+        box.addWidget(text("Atom Desktop   /   0.9.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -430,6 +431,11 @@ class Center(QWidget):
         content.addLayout(line(text("Обновление показателей", "label", True), None, self.power))
         content.addWidget(text("Обычно панель обновляется каждые 2 с, монитор — каждые 3 с. "
                                "В экономии оба обновляются раз в 8 с. Авто включает экономию при разряде батареи.", "dim", True))
+        self.pause_monitor = QCheckBox("Ставить монитор системы на паузу в фоне")
+        self.pause_monitor.clicked.connect(lambda on: self.change("pause_monitor", on))
+        content.addWidget(self.pause_monitor)
+        content.addWidget(text("Когда другое окно активно, монитор перестаёт опрашивать процессы. "
+                               "После возврата он продолжит сбор данных.", "dim", True))
         self.welcome = QCheckBox("Открывать настройки при входе в Atom")
         self.welcome.clicked.connect(lambda on: self.change("welcome", on))
         content.addWidget(self.welcome)
@@ -545,6 +551,7 @@ class Center(QWidget):
                                 + ("Мышь работает в любом режиме." if self.cfg["letters"] else
                                    "Сочетания отключены, назначения сохранены."))
         self.power.setCurrentIndex(self.cfg["power"])
+        self.pause_monitor.setChecked(self.cfg["pause_monitor"])
         self.welcome.setChecked(self.cfg["welcome"])
         self.modes.button(mode).setChecked(True)
         self.scenes.button(self.cfg["scene"]).setChecked(True)
@@ -646,7 +653,7 @@ def main(argv):
     setup = action == "setup"
     if setup:
         action = "settings"
-    if action not in ("settings", "controls", "apps", "files", "launcher", "windows", "logout", "monitor"):
+    if action not in ("settings", "profiles", "controls", "apps", "files", "launcher", "windows", "logout", "monitor"):
         return 2
     try:
         cfg = prefs.load()
@@ -667,6 +674,9 @@ def main(argv):
         elif action == "controls":
             from controls import Controls
             window = Controls()
+        elif action == "profiles":
+            from profiles import Profiles
+            window = Profiles()
         elif action == "apps":
             from apps import Apps
             window = Apps()

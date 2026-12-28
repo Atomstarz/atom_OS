@@ -146,11 +146,16 @@ def check_notifications():
     if result != "ok":
         raise RuntimeError(result)
     print("Mako quiet mode, urgency, dismissal and history OK", flush=True)
+    if not profile.temporary_profile():
+        print("Profile startup, background priority, live switch and manual mode restore OK", flush=True)
 
 
 find_socket()
 subprocess.run(["./atom", "doctor"], check=True, timeout=10)
 wait_windows({"atom-settings"})
+binary = "atom-desktop" if os.environ.get("ATOM_INSTALLED") == "1" else "./atom"
+summary = subprocess.check_output([binary, "profiles", "show", "Gaming"], text=True, timeout=8)
+assert "Gaming" in summary and "Только срочные" in summary
 check_notifications()
 if profile.temporary_profile() != (os.getenv("ATOM_TEST_DAMAGED") == "1"):
     raise RuntimeError("Incorrect profile selected at startup")
@@ -169,7 +174,9 @@ subprocess.run(["sway", "-C", "-c", str(runtime / "sway.conf")], check=True, tim
 profile.save(original, mouse)
 with sway_ipc.session(runtime) as wm:
     wm.command("exec atom-ui files")
-    wm.command("exec foot")
+    # The profile smoke check retains its terminal through live layout changes.
+    if profile.temporary_profile():
+        wm.command("exec foot")
 wait_windows(expected, expected)
 exercise_controls(False)
 exercise_desks(False)
@@ -192,7 +199,7 @@ if (runtime / "power").read_text() != "2" or "exec atom-ui settings" in (runtime
 if not (runtime / "scene1.png").is_file() or profile.read_profile(runtime/"active.json")["gap"] != 19:
     raise RuntimeError("Failed to apply scene or gaps")
 wait_windows(expected, expected)
-for action in ("launcher", "windows", "monitor", "controls", "apps", "logout"):
+for action in ("launcher", "windows", "monitor", "controls", "profiles", "apps", "logout"):
     with sway_ipc.session(runtime) as wm:
         wm.command(f"exec atom-ui {action}")
     wait_windows({"atom-" + action})

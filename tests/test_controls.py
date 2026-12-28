@@ -114,12 +114,13 @@ class Backend(unittest.TestCase):
         cfg = profile.defaults()
         del cfg["keys"]["controls"]
         del cfg["keys"]["apps"]
+        del cfg["keys"]["profiles"]
         cfg["keys"]["files"] = "Ctrl+Alt+V"
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"profile.json"
             file.write_text(json.dumps(cfg))
             new = profile.read_profile(file)
-            self.assertEqual(new["keys"], dict(cfg["keys"], controls="Off", apps="Off"))
+            self.assertEqual(new["keys"], dict(cfg["keys"], controls="Off", apps="Off", profiles="Off"))
             self.assertEqual(profile.binding_preset(new["keys"], "Ctrl+Alt")["controls"], "Off")
             self.assertEqual(json.loads(file.read_text()), cfg)
 

@@ -154,12 +154,13 @@ class Safety(unittest.TestCase):
     def test_previous_profile_and_opt_in_binding(self):
         cfg = profile.defaults()
         del cfg["keys"]["apps"]
+        del cfg["keys"]["profiles"]
         cfg["keys"]["controls"] = "Super+V"
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)/"profile.json"
             path.write_text(json.dumps(cfg))
             new = profile.read_profile(path)
-            self.assertEqual(new["keys"], dict(cfg["keys"], apps="Off"))
+            self.assertEqual(new["keys"], dict(cfg["keys"], apps="Off", profiles="Off"))
             self.assertEqual(json.loads(path.read_text()), cfg)
             new["keys"] = profile.binding_preset(new["keys"], "Ctrl+Alt")
             self.assertIn("Ctrl+Mod1+a exec atom-ui apps", profile.config(new, path.parent))

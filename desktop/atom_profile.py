@@ -38,6 +38,7 @@ OPTIONAL = {
     "right": ("Правая половина экрана", "J", "exec atom-ui right"),
     "center": ("Окно по центру", "C", "exec atom-ui center"),
     "pin": ("На всех столах / открепить", "I", "exec atom-ui pin"),
+    "profiles": ("Профили", "Y", "exec atom-ui profiles"),
     "apps": ("Менеджер приложений", "A", "exec atom-ui apps"),
     "controls": ("Центр управления", "V", "exec atom-ui controls"),
 }
@@ -100,9 +101,26 @@ def validate_shortcuts(keys):
 
 def defaults():
     return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
-                desks=4, names={str(i): "" for i in range(1, MAX_DESKS+1)},
+                startup=[], quiet=None, pause_monitor=False, desks=4, names={str(i): "" for i in range(1, MAX_DESKS+1)},
                 fixed=True, letters=True, hover=False, drag="Alt",
                 keys={k: ("Off" if k in OPTIONAL else v[1]) for k, v in BINDINGS.items()})
+
+
+def validate_startup(entries):
+    if not isinstance(entries, list) or len(entries) > 12:
+        raise ValueError("Можно выбрать до 12 программ")
+    seen = set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or set(entry) != {"app", "background"}
+                or type(entry["background"]) is not bool):
+            raise ValueError("Неверная запись автозапуска")
+        app = entry["app"]
+        if not isinstance(app, str) or not (app in ("terminal", "files", "monitor") or
+                re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,211}\.desktop", app)):
+            raise ValueError("Неверный идентификатор приложения")
+        if app in seen:
+            raise ValueError("Приложение уже добавлено")
+        seen.add(app)
 
 
 def validate(cfg):
@@ -111,7 +129,7 @@ def validate(cfg):
     for field, top in (("mode", len(MODES)-1), ("scene", len(SCENES)-1), ("gap", 32), ("power", 2)):
         if type(cfg[field]) is not int or not 0 <= cfg[field] <= top:
             raise ValueError(f"Недопустимое значение {field}")
-    if any(type(cfg[field]) is not bool for field in ("welcome", "fixed", "letters", "hover")):
+    if any(type(cfg[field]) is not bool for field in ("pause_monitor", "welcome", "fixed", "letters", "hover")):
         raise ValueError("Неверный переключатель в профиле")
     if type(cfg["desks"]) is not int or not 1 <= cfg["desks"] <= MAX_DESKS:
         raise ValueError("Неверное количество рабочих столов")
@@ -124,6 +142,9 @@ def validate(cfg):
         raise ValueError("Название рабочего стола должно содержать до 24 печатных символов")
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
+    validate_startup(cfg["startup"])
+    if cfg["quiet"] is not None and type(cfg["quiet"]) is not bool:
+        raise ValueError("Неверный режим уведомлений")
     validate_shortcuts(cfg["keys"])
     return cfg
 
@@ -150,12 +171,12 @@ def read_profile(path):
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
         initial = defaults()
-        for field in ("desks", "names", "fixed", "letters", "hover", "drag"):
+        for field in ("pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])
     keys = cfg.get("keys") if isinstance(cfg, dict) else None
     if isinstance(keys, dict):
-        for missing in ({"controls", "apps"}, {"apps"}):
-            # 0.6 and 0.7 profiles retain their assigned shortcuts.
+        for missing in ({"controls", "apps", "profiles"}, {"apps", "profiles"}, {"profiles"}):
+            # 0.6–0.8 profiles retain their assigned shortcuts.
             if set(keys) == set(BINDINGS) - missing:
                 keys.update(dict.fromkeys(missing, "Off"))
                 break
@@ -252,7 +273,7 @@ def config(cfg, directory):
     elif cfg["mode"] == 2:
         lines.append('for_window [app_id="^atom-settings$"] floating enable')
     lines.append('for_window [app_id="^atom-(launcher|windows|logout|controls)$"] floating enable, move position center')
-    lines.append('for_window [app_id="^atom-(settings|files|apps|monitor|launcher|windows|logout|controls)$"] border pixel 2')
+    lines.append('for_window [app_id="^atom-(settings|files|apps|profiles|monitor|launcher|windows|logout|controls)$"] border pixel 2')
     lines.extend(["bar {", "    position top", "    height 34",
                   "    status_command atom-session status",
                   "    colors {", "        background #10191d",
@@ -260,6 +281,9 @@ def config(cfg, directory):
                   f"        focused_workspace {accent} {accent} #132820",
                   "        inactive_workspace #10191d #10191d #93a5aa",
                   "    }", "}", "exec atom-services"])
+    if cfg["startup"] or cfg["quiet"] is not None:
+        # Only the initial Sway startup runs exec. Reloading must not duplicate clients.
+        lines.append("exec atom-ui profile-start")
     if cfg["welcome"]:
         lines.append("exec atom-ui settings")
     return "\n".join(lines) + "\n"

@@ -56,6 +56,14 @@ def doctor():
         check(f"{title} · {profile.MODES[cfg['mode']]}", True)
     except (ValueError, OSError) as exc:
         check("Профиль", False, str(exc))
+    import presets
+    try:
+        saved, errors = presets.library()
+        print(f"[i] Сохранено профилей · {len(saved)}")
+        if errors:
+            print(f"[i] Пропущено повреждённых файлов · {len(errors)}")
+    except OSError:
+        print("[i] Не удалось прочитать папку профилей.")
     if profile.backup_path().exists():
         try:
             profile.read_profile(profile.backup_path())

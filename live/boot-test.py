@@ -105,8 +105,8 @@ def check(iso, efi):
                         else:
                             raise RuntimeError(f"Workspace step failed: {phase} in {name}")
 
-                    # Exercise both tools via the menu without changing devices or packages.
-                    for term, color in (("controls", "162125"), ("apps", "111c21")):
+                    # Exercise desktop tools via the menu without changing devices or packages.
+                    for term, color in (("controls", "162125"), ("apps", "111c21"), ("profiles", "1b282e")):
                         command("sendkey alt-spc")
                         for phase, marker in ((term + "-search", "0f181c"), (term, color)):
                             shot = shots / f"{name}-{phase}.ppm"

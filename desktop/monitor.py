@@ -4,7 +4,7 @@ import shutil
 import time
 import atom_profile as prefs
 import processes
-from PyQt5.QtCore import QThread, QTimer, Qt, pyqtSignal
+from PyQt5.QtCore import QEvent, QThread, QTimer, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                              QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit, QMessageBox)
 
@@ -145,6 +145,7 @@ class Monitor(QWidget):
         box.addLayout(tools)
         self.table.itemSelectionChanged.connect(self.selection)
         self.selection()
+        self.auto_paused = False
         self.sampler = Sampler(self)
         self.sampler.result.connect(self.update_data)
         self.timer = QTimer(self)
@@ -162,8 +163,29 @@ class Monitor(QWidget):
         interval = 8000 if slow else 3000
         if self.timer.interval() != interval:
             self.timer.setInterval(interval)
+        try:
+            inactive = (directory and not self.isActiveWindow()
+                        and prefs.read_profile(directory/"active.json")["pause_monitor"])
+        except (OSError, ValueError):
+            inactive = False
+        if inactive:
+            if not self.auto_paused:
+                self.auto_paused = True
+                self.note.setText("Фоновая пауза · выбери это окно, чтобы возобновить сбор данных.")
+            return
+        if self.auto_paused:
+            # Drop the old CPU baseline so the first sample after resuming does not
+            # report an average for the whole time the monitor was in the background.
+            self.previous.clear()
+            self.auto_paused = False
         if not self.sampler.isRunning():
             self.sampler.start()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.ActivationChange and self.isActiveWindow()
+                and getattr(self, "auto_paused", False) and self.timer.isActive()):
+            self.sample()
 
     def update_data(self, data):
         if isinstance(data, str):
@@ -223,6 +245,8 @@ class Monitor(QWidget):
         table.verticalScrollBar().setValue(scroll)
         table.setUpdatesEnabled(True)
         rate = f"Раз в {self.timer.interval()//1000} с" if self.timer.isActive() else "Пауза"
+        if self.auto_paused and self.timer.isActive():
+            rate = "Пауза в фоне"
         self.note.setText(f"Показано {len(filtered)} из {len(self.rows)}   ·   RAM по RSS   ·   100% CPU = 1 ядро   ·   {rate}")
 
     def selection(self):

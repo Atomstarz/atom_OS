@@ -9,6 +9,12 @@ if len(sys.argv) == 2 and sys.argv[1] in ("minimize", "maximize", "unhide", "clo
         window_actions.perform(sys.argv[1])
     except (OSError, ValueError) as err:
         sys.exit(f"Atom: {err}")
+elif sys.argv[1:] == ["profile-start"]:
+    import profile_start
+    try:
+        profile_start.login()
+    except (ValueError, OSError) as exc:
+        sys.exit(f"Atom: {exc}")
 elif sys.argv[1:] in (["cycle"], ["prepare"]):
     import atom_profile
     try:

@@ -28,6 +28,14 @@ export WAYLAND_DISPLAY="$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -pri
 if [ "${ATOM_TEST_DAMAGED:-}" = 1 ]; then
     mkdir -p "$XDG_CONFIG_HOME/atom-desktop"
     printf '{broken' > "$XDG_CONFIG_HOME/atom-desktop/profile.json"
+else
+    # Request a real background terminal on initial login. No external desktop entries.
+    /usr/bin/python3 - <<'PYTHON'
+import sys
+sys.path.insert(0, "desktop")
+import atom_profile as prefs
+prefs.save(dict(prefs.defaults(), startup=[dict(app="terminal", background=True)]))
+PYTHON
 fi
 if [ "${ATOM_INSTALLED:-}" = 1 ]; then
     # Exercise offline fallback, never attempt to install packages during a smoke test.
