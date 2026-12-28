@@ -277,7 +277,8 @@ class Browser(QWidget):
         self.view.clearSelection()
         # QFileSystemModel keeps a directory cache. Moving the root away and
         # back forces a fresh directory listing while retaining the model.
-        self.view.setRootIndex(self.model.setRootPath(os.fspath(Path("/"))))
+        intermediate = current.parent if current != current.parent else current
+        self.view.setRootIndex(self.model.setRootPath(os.fspath(intermediate)))
         self.view.setRootIndex(self.model.setRootPath(os.fspath(current)))
         if was_open:
             self.findbar.show()
@@ -671,4 +672,3 @@ class Files(QWidget):
             event.ignore()
         else:
             event.accept()
-caaf91af44ef0a7f71bc4a872a18733fbd96d501
