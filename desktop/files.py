@@ -7,11 +7,11 @@ import time
 
 import places
 
-from PyQt5.QtCore import QDir, QModelIndex, QMimeData, QProcess, QThread, QTimer, QUrl, Qt, pyqtSignal
-from PyQt5.QtGui import QDesktopServices, QKeySequence
+from PyQt5.QtCore import QDir, QEvent, QModelIndex, QMimeData, QProcess, QThread, QTimer, QUrl, Qt, pyqtSignal
+from PyQt5.QtGui import QDesktopServices, QDrag, QKeySequence
 from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
-                             QTabWidget, QTreeView, QVBoxLayout, QWidget)
+                             QHeaderView, QSplitter, QTabWidget, QTreeView, QVBoxLayout, QWidget)
 
 CUT = "application/x-atom-cut"
 
@@ -136,6 +136,72 @@ def name_pattern(text):
     return "*" + "".join("[" + c + "]" if c in "*?[]" else c for c in text) + "*"
 
 
+class DirectoryModel(QFileSystemModel):
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < 4:
+            return ("Имя", "Размер", "Тип", "Изменён")[section]
+        return super().headerData(section, orientation, role)
+
+
+class FileList(QTreeView):
+    """Only our sibling pane can accept a drag. The model never moves files."""
+    dropped = pyqtSignal(object, bool)
+    drag_type = "application/x-atom-pane"
+
+    def __init__(self):
+        super().__init__()
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QTreeView.DragDrop)
+        self.setDropIndicatorShown(False)
+        self.peer = None
+        self.compact = None
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.model():
+            return
+        width = self.width()
+        compact = width < 670
+        if self.compact != compact:
+            self.compact = compact
+            header = self.header()
+            header.setStretchLastSection(not compact)
+            for col in (2, 3):
+                self.setColumnHidden(col, compact)
+            header.setSectionResizeMode(0, QHeaderView.Stretch if compact else QHeaderView.Interactive)
+            if not compact:
+                self.setColumnWidth(0, 330)
+        self.setColumnHidden(1, width < 300)
+
+    def startDrag(self, actions):
+        if not self.peer or not self.peer() or not self.selectionModel().hasSelection():
+            return
+        data = QMimeData()
+        data.setData(self.drag_type, b"files")
+        drag = QDrag(self)
+        drag.setMimeData(data)
+        # Ignore the return value. Only transfer() may change the filesystem.
+        drag.exec_(Qt.CopyAction | Qt.MoveAction, Qt.CopyAction)
+        drag.deleteLater()
+
+    def dragEnterEvent(self, event):
+        if (self.peer and event.source() is not None and event.source() is self.peer()
+                and event.mimeData().hasFormat(self.drag_type)):
+            event.setDropAction(Qt.MoveAction if event.keyboardModifiers() & Qt.ShiftModifier
+                                else Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, event):
+        self.dragEnterEvent(event)
+        if event.isAccepted():
+            self.dropped.emit(event.source(), event.dropAction() == Qt.MoveAction)
+
+
 class Browser(QWidget):
     changed = pyqtSignal()
 
@@ -144,11 +210,11 @@ class Browser(QWidget):
         self.stack = []
         self.forward = []
         self.current = None
-        self.model = QFileSystemModel(self)
+        self.model = DirectoryModel(self)
         self.model.setReadOnly(True)
         self.model.setNameFilterDisables(False)
         self.model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot)
-        self.view = QTreeView()
+        self.view = FileList()
         self.view.setModel(self.model)
         self.view.setUniformRowHeights(True)
         self.view.setRootIsDecorated(False)
@@ -306,7 +372,6 @@ class Files(QWidget):
         self.setWindowTitle("atom   /   Файлы")
         self.resize(864, 530)
         self.job = None
-        self.closed = []
         self.cut_token = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 12)
@@ -318,11 +383,12 @@ class Files(QWidget):
         self.path.returnPressed.connect(self.navigate)
         find = QShortcut(QKeySequence("Ctrl+F"), self.path, activated=lambda: self.page.find())
         find.setContext(Qt.WidgetShortcut)
-        self.tabs = QTabWidget()
-        self.tabs.setTabsClosable(True)
-        self.tabs.setMovable(True)
-        self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self.activate_tab)
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(7)
+        self.tabs = self.make_pane()
+        self.other = None
+        QApplication.instance().focusChanged.connect(self.focus_pane)
         self.note = QLabel()
         self.note.setObjectName("dim")
         self.note.setTextFormat(Qt.PlainText)
@@ -354,9 +420,15 @@ class Files(QWidget):
         top.addWidget(self.places)
         top.addWidget(self.path, 1)
         top.addWidget(self.button("+", self.new_tab, "Новая вкладка   Ctrl+T"))
+        self.split = self.button("◫", self.toggle_split,
+                                 "Две панели · F3\nСкрытая панель сохраняет вкладки до закрытия окна.")
+        self.split.setAccessibleName("Две панели")
+        self.split.setObjectName("splitFiles")
+        self.split.setCheckable(True)
+        top.addWidget(self.split)
         top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
         layout.addWidget(self.toolbar)
-        layout.addWidget(self.tabs)
+        layout.addWidget(self.splitter, 1)
         bottom = QHBoxLayout()
         bottom.addWidget(self.note, 1)
         self.stop = self.button("Отменить", self.cancel_copy, "Прервать копирование   Esc")
@@ -373,6 +445,7 @@ class Files(QWidget):
         for key, fn in [("Ctrl+L", self.location), ("Alt+Up", lambda: self.go(self.current.parent)),
                         ("Alt+Left", self.back), ("Alt+Right", self.forward),
                         ("Ctrl+R", lambda: self.page.reload()),
+                        ("F3", self.toggle_split),
                         ("Ctrl+B", self.bookmarks), ("Ctrl+D", lambda: self.pin(self.current, True)),
                         ("Ctrl+T", self.new_tab), ("Ctrl+Shift+T", self.reopen),
                         ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
@@ -384,6 +457,70 @@ class Files(QWidget):
         b.setToolTip(hint)
         b.clicked.connect(lambda: fn())
         return b
+
+    def make_pane(self):
+        pane = QTabWidget()
+        pane.closed = []
+        pane.setMinimumWidth(166)
+        pane.setTabsClosable(True)
+        pane.setMovable(True)
+        pane.setElideMode(Qt.ElideMiddle)
+        pane.tabCloseRequested.connect(lambda n: self.close_tab(n, pane))
+        pane.currentChanged.connect(lambda _: self.activate_tab(pane))
+        pane.tabBarClicked.connect(lambda _: self.activate_tab(pane))
+        self.splitter.addWidget(pane)
+        return pane
+
+    def dual(self):
+        return self.other is not None and not self.other.isHidden()
+
+    def use_pane(self, pane):
+        if self.dual() and pane is self.other and not self.job:
+            self.tabs, self.other = self.other, self.tabs
+            self.refresh()
+
+    def focus_pane(self, previous, current):
+        if current is not None and self.dual() and self.other.isAncestorOf(current):
+            self.use_pane(self.other)
+
+    def switch_pane(self):
+        if self.dual() and not self.job:
+            self.use_pane(self.other)
+            self.page.view.setFocus()
+
+    def toggle_split(self):
+        if self.job:
+            return
+        if self.dual():
+            self.other.hide()
+        elif self.other is not None:
+            self.other.show()
+        else:
+            try:
+                page = Browser(self.current)
+            except OSError as err:
+                self.split.setChecked(False)
+                self.note.setText(str(err))
+                return
+            self.other = self.make_pane()
+            self.attach(self.other, page)
+            self.other.show()
+            self.splitter.setSizes([1, 1])
+        self.refresh()
+        self.page.view.setFocus()
+
+    def peer_view(self, pane):
+        if self.dual() and not self.job:
+            peer = self.other if pane is self.tabs else self.tabs
+            if peer.currentWidget():
+                return peer.currentWidget().view
+
+    def eventFilter(self, watched, event):
+        if (event.type() == QEvent.KeyPress and event.key() == Qt.Key_Tab
+                and not event.modifiers() and self.dual() and watched is self.page.view):
+            self.switch_pane()
+            return True
+        return super().eventFilter(watched, event)
 
     @property
     def page(self):
@@ -405,33 +542,61 @@ class Files(QWidget):
                 raise
             self.note.setText(str(err))
             return
+        self.attach(self.tabs, tab)
+        tab.view.setFocus()
+
+    def attach(self, pane, tab):
         tab.changed.connect(self.refresh)
+        tab.view.installEventFilter(self)
+        tab.view.peer = lambda: self.peer_view(pane)
+        tab.view.dropped.connect(lambda source, move: self.drop_into(tab, source, move))
         tab.view.doubleClicked.connect(self.enter)
-        tab.view.customContextMenuRequested.connect(lambda _: self.menu())
+        tab.view.customContextMenuRequested.connect(lambda _: self.menu(pane))
         for _, seq, fn in self.actions:
             if seq == "Ctrl+R":
                 continue  # Already registered for the whole window, including the path field.
             owner = tab if seq in ("Ctrl+F", "Ctrl+H") else tab.view
             hotkey = QShortcut(QKeySequence(seq), owner, activated=fn)
             hotkey.setContext(Qt.WidgetWithChildrenShortcut)
-        self.tabs.setCurrentIndex(self.tabs.addTab(tab, tab.current.name or "/"))
-        tab.view.setFocus()
+        for key, fn in (("F5", lambda: self.send_to_other(False)),
+                        ("F6", lambda: self.send_to_other(True))):
+            QShortcut(QKeySequence(key), tab.view, activated=fn).setContext(Qt.WidgetShortcut)
+        first_peer = pane is not self.tabs and not pane.count()
+        if first_peer:
+            pane.blockSignals(True)
+        pane.setCurrentIndex(pane.addTab(tab, (tab.current.name or "/").replace("&", "&&")))
+        if first_peer:
+            pane.blockSignals(False)
+        pane.setTabToolTip(pane.indexOf(tab), str(tab.current))
 
-    def close_tab(self, n):
+    def close_tab(self, n, pane=None):
+        if self.job:
+            return
+        if pane is not None:
+            self.use_pane(pane)
         if self.tabs.count() == 1:
+            if self.dual():
+                old, self.tabs = self.tabs, self.other
+                self.other = None
+                old.hide()
+                old.deleteLater()
+                self.refresh()
+                self.page.view.setFocus()
+                return
             self.close()
             return
         tab = self.tabs.widget(n)
-        self.closed = self.closed[-9:] + [tab.current]
+        self.tabs.closed = self.tabs.closed[-9:] + [tab.current]
         self.tabs.removeTab(n)
         tab.deleteLater()
 
     def reopen(self):
-        if self.closed:
-            self.new_tab(self.closed.pop())
+        if self.tabs.closed:
+            self.new_tab(self.tabs.closed.pop())
 
-    def activate_tab(self):
-        if self.page is not None:
+    def activate_tab(self, pane):
+        self.use_pane(pane)
+        if pane is self.tabs and self.page is not None:
             self.refresh()
             self.page.view.setFocus()
 
@@ -440,7 +605,20 @@ class Files(QWidget):
             return
         self.path.setText(str(self.current))
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
-        self.note.setText("Ctrl + F   Найти      Ctrl + R   Обновить      Ctrl + L   Путь      Ctrl + T   Вкладка      F4   Терминал      Ctrl + H   Скрытые")
+        self.tabs.setTabToolTip(self.tabs.currentIndex(), str(self.current))
+        both = self.dual()
+        self.split.setChecked(both)
+        for pane in (self.tabs, self.other):
+            if pane is not None:
+                pane.setObjectName("currentPane" if both and pane is self.tabs else "")
+                pane.style().unpolish(pane)
+                pane.style().polish(pane)
+                pane.update()
+        if both:
+            side = "Левая" if self.splitter.indexOf(self.tabs) == 0 else "Правая"
+            self.note.setText(side + " панель   ·   Tab  Сменить     F5  Копировать     F6  Переместить     F3  Скрыть вторую панель")
+        else:
+            self.note.setText("Ctrl + F   Найти     Ctrl + R   Обновить     Ctrl + L   Путь     Ctrl + T   Вкладка     F3   Две панели     F4   Терминал")
 
     def location(self):
         self.path.setFocus()
@@ -528,10 +706,21 @@ class Files(QWidget):
         menu.exec_(self.places.mapToGlobal(self.places.rect().bottomLeft()))
         menu.deleteLater()
 
-    def menu(self):
+    def menu(self, pane=None):
         from PyQt5.QtGui import QCursor
+        if pane is not None:
+            self.use_pane(pane)
         menu = QMenu(self)
         count = len(self.selected())
+        menu.addAction(("Скрыть вторую панель" if self.dual() else "Две панели") +
+                       "\tF3").triggered.connect(self.toggle_split)
+        if self.dual():
+            for title, key in (("Копировать в соседнюю панель", "F5"),
+                               ("Переместить в соседнюю панель", "F6")):
+                action = menu.addAction(title + "\t" + key)
+                action.setEnabled(bool(count))
+                action.triggered.connect(lambda _, move=key == "F6": self.send_to_other(move))
+        menu.addSeparator()
         for label, key, fn in self.actions:
             action = menu.addAction(label+"\t"+key)
             action.triggered.connect(lambda _, callback=fn: callback())
@@ -601,8 +790,27 @@ class Files(QWidget):
             self.note.setText("Поддерживаются только локальные файлы")
             return
         token = bytes(data.data(CUT)) if data.hasFormat(CUT) else None
-        move = token is not None
-        folder = self.current
+        self.transfer_to(paths, self.current, token is not None, token)
+
+    def drop_into(self, target, source, move):
+        if not self.dual() or self.job:
+            return
+        for pane in (self.tabs, self.other):
+            if target is pane.currentWidget() and source is self.peer_view(pane):
+                model = source.model()
+                paths = [Path(model.filePath(i)) for i in source.selectionModel().selectedRows(0)]
+                self.transfer_to(paths, target.current, move)
+                return
+
+    def send_to_other(self, move):
+        if not self.dual():
+            self.note.setText("Сначала открой вторую панель клавишей F3.")
+            return
+        self.transfer_to(self.selected(), self.other.currentWidget().current, move)
+
+    def transfer_to(self, paths, folder, move, token=None):
+        if self.job or not paths:
+            return
         if move and QMessageBox.question(self, "Переместить", f"Переместить {len(paths)} в {folder}?",
                                          QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
@@ -630,7 +838,7 @@ class Files(QWidget):
         self.job.status.connect(self.note.setText)
         self.note.setText("Операция выполняется…")
         self.toolbar.setEnabled(False)
-        self.tabs.setEnabled(False)
+        self.splitter.setEnabled(False)
         self.stop.setVisible(copying)
         self.escape.setEnabled(copying)
         self.job.start()
@@ -642,7 +850,7 @@ class Files(QWidget):
 
     def finished(self):
         self.toolbar.setEnabled(True)
-        self.tabs.setEnabled(True)
+        self.splitter.setEnabled(True)
         self.stop.hide()
         self.escape.setEnabled(False)
         self.page.view.setFocus()
