@@ -270,19 +270,15 @@ class Browser(QWidget):
     def reload(self):
         """Re-read the current directory without changing its tab or history."""
         current = self.current
-        was_open = not self.findbar.isHidden()
         self.request_select = False
         self.await_layout = False
         self.loading = True
         self.view.clearSelection()
-        # QFileSystemModel keeps a directory cache. Moving the root away and
-        # back forces a fresh directory listing while retaining the model.
-        intermediate = current.parent if current != current.parent else current
-        self.view.setRootIndex(self.model.setRootPath(os.fspath(intermediate)))
+        # Detach the watched directory first. Qt ignores setRootPath on the
+        # same path, including "/" whose parent would still be "/".
+        self.model.setRootPath("")
         self.view.setRootIndex(self.model.setRootPath(os.fspath(current)))
-        if was_open:
-            self.findbar.show()
-            self.escape.setEnabled(True)
+        if not self.findbar.isHidden():
             self.apply_filter()
         self.view.setFocus()
         self.changed.emit()
@@ -413,6 +409,8 @@ class Files(QWidget):
         tab.view.doubleClicked.connect(self.enter)
         tab.view.customContextMenuRequested.connect(lambda _: self.menu())
         for _, seq, fn in self.actions:
+            if seq == "Ctrl+R":
+                continue  # Already registered for the whole window, including the path field.
             owner = tab if seq in ("Ctrl+F", "Ctrl+H") else tab.view
             hotkey = QShortcut(QKeySequence(seq), owner, activated=fn)
             hotkey.setContext(Qt.WidgetWithChildrenShortcut)

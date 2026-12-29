@@ -1,6 +1,6 @@
 <p align="center"><img src="desktop/atom.svg" alt="Знак Atom" width="64" height="64"></p>
 
-# Atom OS · 0.13.2
+# Atom OS · 0.13.3
 
 Лёгкий рабочий стол для Debian 13 на базе Sway и Wayland. В Atom есть переключаемые профили, три режима размещения окон, менеджер пакетов Debian, поиск приложений, файловый менеджер с вкладками и монитор системы. Настройки хранятся отдельно от KDE.
 
@@ -73,7 +73,7 @@ cd "$folder"
 
 ```text
 SHA256SUMS
-atom-desktop_0.13.2+build42_amd64.deb
+atom-desktop_0.13.3+build42_amd64.deb
 ```
 
 ```sh
@@ -454,7 +454,7 @@ cd atom_OS
 
 ```sh
 ./atom package &&
-(cd dist && sha256sum -c SHA256SUMS && sudo apt install ./atom-desktop_0.13.2_amd64.deb)
+(cd dist && sha256sum -c SHA256SUMS && sudo apt install ./atom-desktop_0.13.3_amd64.deb)
 ```
 
 ### Тестирование

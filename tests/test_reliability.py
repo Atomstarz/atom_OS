@@ -225,13 +225,39 @@ class FileOperations(Work):
         page.find()
         page.query.setText("тест")
         self.filtered(view, {"тест.txt"})
-        with patch.object(page.model, "setRootPath", wraps=page.model.setRootPath) as set_root:
-            QTest.keyClick(page.view, Qt.Key_R, Qt.ControlModifier)
-            self.assertGreaterEqual(set_root.call_count, 2)
+        history = list(page.stack)
+        for target in (page.view, page.query, view.path):
+            target.setFocus()
+            self.assertTrue(target.hasFocus())
+            with patch.object(page, "reload", wraps=page.reload) as read:
+                QTest.keyClick(target, Qt.Key_R, Qt.ControlModifier)
+                read.assert_called_once_with()
+            self.wait_loaded(page)
+        self.assertEqual(page.stack, history)
         self.assertEqual(view.current, self.source)
         self.assertEqual(page.query.text(), "тест")
         self.filtered(view, {"тест.txt"})
         self.assertTrue(page.view.hasFocus())
+
+    def wait_loaded(self, page):
+        for _ in range(100):
+            QTest.qWait(15)
+            if not page.loading:
+                return
+        self.fail("Folder loading did not complete")
+
+    def test_reload_root_finishes_and_does_not_visit_other_directories(self):
+        view = self.widget(files.Files())
+        view.go(Path("/"))
+        page = view.page
+        self.wait_loaded(page)
+        loaded = []
+        page.model.directoryLoaded.connect(loaded.append)
+        page.reload()
+        self.wait_loaded(page)
+        self.assertIn("/", loaded)
+        self.assertEqual(page.model.rootPath(), "/")
+        self.assertEqual(page.model.filePath(page.view.rootIndex()), "/")
 
     def filtered(self, view, expected):
         for _ in range(120):

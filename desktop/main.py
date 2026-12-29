@@ -132,7 +132,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.13.2", "caption")
+        self.version = text("  ATOM   /   0.13.3", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -415,7 +415,7 @@ class Center(QWidget):
     def system(self, box):
         box.addLayout(line(text("Система", "h1"), None,
                            button("Профили", lambda: self.start_tool("profiles"))))
-        box.addWidget(text("Atom Desktop   /   0.13.2", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.13.3", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
