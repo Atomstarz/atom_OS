@@ -163,7 +163,9 @@ class FileList(QTreeView):
         if not self.model():
             return
         width = self.width()
-        compact = width < 670
+        # The sidebar consumes part of the window. Keep full columns when a
+        # single pane still has enough room, while dual panes remain compact.
+        compact = width < 620
         if self.compact != compact:
             self.compact = compact
             header = self.header()
