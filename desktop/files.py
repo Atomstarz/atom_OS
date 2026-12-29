@@ -11,7 +11,8 @@ from PyQt5.QtCore import QDir, QEvent, QModelIndex, QMimeData, QProcess, QThread
 from PyQt5.QtGui import QDesktopServices, QDrag, QKeySequence
 from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
-                             QHeaderView, QSplitter, QTabWidget, QTreeView, QVBoxLayout, QWidget)
+                             QHeaderView, QListWidget, QListWidgetItem, QSplitter,
+                             QTabWidget, QTreeView, QVBoxLayout, QWidget)
 
 CUT = "application/x-atom-cut"
 
@@ -373,8 +374,26 @@ class Files(QWidget):
         self.resize(864, 530)
         self.job = None
         self.cut_token = None
-        layout = QVBoxLayout(self)
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 12)
+        layout.setSpacing(10)
+        self.rail = QListWidget()
+        self.rail.setObjectName("placesRail")
+        self.rail.setAccessibleName("Боковая навигация файлов")
+        self.rail.setFixedWidth(144)
+        self.rail.setToolTip("Быстрый переход к основным папкам")
+        for title, path in self.sidebar_places():
+            item = QListWidgetItem(title)
+            item.setData(Qt.UserRole, os.fspath(path))
+            item.setToolTip(os.fspath(path))
+            self.rail.addItem(item)
+        self.rail.itemActivated.connect(self.open_sidebar)
+        layout.addWidget(self.rail)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(8)
+        layout.addWidget(content, 1)
         self.toolbar = QWidget()
         top = QHBoxLayout(self.toolbar)
         top.setContentsMargins(0, 0, 0, 0)
@@ -427,8 +446,8 @@ class Files(QWidget):
         self.split.setCheckable(True)
         top.addWidget(self.split)
         top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
-        layout.addWidget(self.toolbar)
-        layout.addWidget(self.splitter, 1)
+        content_layout.addWidget(self.toolbar)
+        content_layout.addWidget(self.splitter, 1)
         bottom = QHBoxLayout()
         bottom.addWidget(self.note, 1)
         self.stop = self.button("Отменить", self.cancel_copy, "Прервать копирование   Esc")
@@ -438,7 +457,7 @@ class Files(QWidget):
         self.stay.hide()
         bottom.addWidget(self.stay)
         bottom.addWidget(self.stop)
-        layout.addLayout(bottom)
+        content_layout.addLayout(bottom)
         self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self, activated=self.cancel_copy)
         self.escape.setEnabled(False)
         self.new_tab()
@@ -457,6 +476,25 @@ class Files(QWidget):
         b.setToolTip(hint)
         b.clicked.connect(lambda: fn())
         return b
+
+    @staticmethod
+    def sidebar_places():
+        home = Path.home()
+        return (("Домой", home), ("Загрузки", home / "Downloads"),
+                ("Документы", home / "Documents"), ("Снимки", home / "Pictures"))
+
+    def open_sidebar(self, item):
+        path = Path(item.data(Qt.UserRole))
+        if not path.is_dir():
+            self.note.setText("Папка недоступна · " + str(path))
+            return
+        self.go(path)
+
+    def sync_sidebar(self):
+        current = self.current
+        for i in range(self.rail.count()):
+            item = self.rail.item(i)
+            item.setSelected(Path(item.data(Qt.UserRole)) == current)
 
     def make_pane(self):
         pane = QTabWidget()
@@ -604,6 +642,7 @@ class Files(QWidget):
         if self.page is None:
             return
         self.path.setText(str(self.current))
+        self.sync_sidebar()
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
         self.tabs.setTabToolTip(self.tabs.currentIndex(), str(self.current))
         both = self.dual()

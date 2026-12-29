@@ -67,6 +67,21 @@ class DesktopTest(unittest.TestCase):
         view.go(nxt)
         view.back()
         self.assertEqual(view.current, self.root)
+
+    def test_sidebar_has_home_places_and_navigates(self):
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        view.go(self.root)
+        self.assertEqual(view.rail.count(), 4)
+        self.assertEqual(view.rail.item(0).text(), "Домой")
+        self.assertEqual(view.rail.item(0).data(Qt.UserRole), os.fspath(Path.home()))
+        view.rail.itemActivated.emit(view.rail.item(0))
+        self.assertEqual(view.current, Path.home())
+        view.rail.itemActivated.emit(view.rail.item(1))
+        if (Path.home() / "Downloads").is_dir():
+            self.assertEqual(view.current, Path.home() / "Downloads")
+        else:
+            self.assertIn("Папка недоступна", view.note.text())
         self.assertEqual(view.tabs.count(), 2)
         view.close_tab(1)
         self.assertEqual(view.current, self.root)
