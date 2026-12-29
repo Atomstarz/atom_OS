@@ -67,6 +67,9 @@ class DesktopTest(unittest.TestCase):
         view.go(nxt)
         view.back()
         self.assertEqual(view.current, self.root)
+        self.assertEqual(view.tabs.count(), 2)
+        view.close_tab(1)
+        self.assertEqual(view.current, self.root)
 
     def test_sidebar_has_home_places_and_navigates(self):
         view = Files()
@@ -82,9 +85,6 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(view.current, Path.home() / "Downloads")
         else:
             self.assertIn("Папка недоступна", view.note.text())
-        self.assertEqual(view.tabs.count(), 2)
-        view.close_tab(1)
-        self.assertEqual(view.current, self.root)
 
     def test_reject_unsafe_names(self):
         for name in ("", " ", ".", "..", "a/b", "/absolute", "a\0b"):
