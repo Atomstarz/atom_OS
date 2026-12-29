@@ -14,6 +14,8 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox, Q
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
 import shortcuts
+import themes
+import theme_ui
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
@@ -75,7 +77,31 @@ def card():
 
 
 def style(cfg):
-    QApplication.instance().setStyleSheet(STYLE.replace("ACCENT", cfg["accent"]))
+    theme_ui.apply(cfg, STYLE)
+
+
+def follow_style(app, directory, cfg):
+    """Track only atomic replacements of the live profile, including trial rollback."""
+    path = directory / "active.json"
+    watcher = QFileSystemWatcher(app)
+    current = (cfg["theme"], cfg["accent"])
+
+    def refresh():
+        nonlocal current
+        if str(path) not in watcher.files():
+            watcher.addPath(str(path))
+        try:
+            active = prefs.read_profile(path)
+        except (OSError, ValueError):
+            return
+        colors = (active["theme"], active["accent"])
+        if colors != current:
+            style(active)
+            current = colors
+
+    watcher.fileChanged.connect(refresh)
+    refresh()
+    return watcher
 
 
 class ApplyJob(QThread):
@@ -132,7 +158,7 @@ class Center(QWidget):
             self.nav.addButton(b, i)
             nav.addWidget(b)
         nav.addStretch()
-        self.version = text("  ATOM   /   0.14.0", "caption")
+        self.version = text("  ATOM   /   0.15.0", "caption")
         nav.addWidget(self.version)
         column = QVBoxLayout()
         column.setContentsMargins(20, 20, 20, 17)
@@ -214,9 +240,11 @@ class Center(QWidget):
     def select(self, index):
         self.stack.setCurrentIndex(index)
         self.nav.button(index).setChecked(True)
+        theme = themes.get(self.cfg["theme"])
+        active = theme.accent if theme else self.cfg["accent"]
+        inactive = theme.dim if theme else "#adbec4"
         for i in range(len(NAMES)):
-            color = self.cfg["accent"] if i == index else "#adbec4"
-            self.nav.button(i).setIcon(glyph(i, color))
+            self.nav.button(i).setIcon(glyph(i, active if i == index else inactive))
 
     def windows(self, box):
         box.addWidget(text("Управление окнами", "h1"))
@@ -261,10 +289,26 @@ class Center(QWidget):
         if not QProcess.startDetached(exe, args):
             self.message.setText("Ошибка запуска · " + name)
 
+    def theme_picker(self, box):
+        frame, inside = card()
+        inside.addWidget(text("Палитра · Atom и 12 сочетаний Сандзо Вады", "label", True))
+        picker = theme_ui.Picker()
+        picker.changed.connect(lambda key: self.change("theme", key))
+        inside.addWidget(picker)
+        inside.addWidget(text("Для палитр Вады выбери «День» или «Ночь». Сначала цвет меняется только здесь. "
+                              "После применения изменятся окна Atom, панель, рамки и обои. "
+                              "Классика вернёт твои обои и акцент.", "dim", True))
+        box.addWidget(frame)
+        return picker
+
     def appearance(self, box):
         box.addLayout(line(text("Оформление", "h1"), None,
                            button("Настроить панель", self.edit_panel)))
-        box.addWidget(text("Акцент меняет цвет элементов Atom, рамку активного окна и панель Sway.", "dim", True))
+        self.theme_picker_main = self.theme_picker(box)
+        self.classic = QWidget()
+        classic = QVBoxLayout(self.classic)
+        classic.setContentsMargins(0, 0, 0, 0)
+        classic.addWidget(text("Акцент меняет цвет элементов Atom, рамку активного окна и панель Sway.", "dim", True))
         self.colors = []
         row = QHBoxLayout()
         for col in prefs.ACCENTS:
@@ -275,7 +319,8 @@ class Center(QWidget):
             row.addWidget(b)
             self.colors.append(b)
         row.addStretch()
-        box.addLayout(row)
+        classic.addLayout(row)
+        box.addWidget(self.classic)
         box.addSpacing(6)
         box.addWidget(text("Обои рабочего стола", "label"))
         self.landscape = text("")
@@ -305,6 +350,7 @@ class Center(QWidget):
         if Path("/etc/atom-live").exists():
             box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
         box.addWidget(text("Всё можно изменить позже. Настройки относятся только к твоему профилю Atom.", "dim", True))
+        self.theme_picker_setup = self.theme_picker(box) if self.first else None
         frame, content = card()
         self.layout_mode = QComboBox()
         self.layout_mode.setAccessibleName("Размещение окон")
@@ -415,7 +461,7 @@ class Center(QWidget):
     def system(self, box):
         box.addLayout(line(text("Система", "h1"), None,
                            button("Профили", lambda: self.start_tool("profiles"))))
-        box.addWidget(text("Atom Desktop   /   0.14.0", "hint"))
+        box.addWidget(text("Atom Desktop   /   0.15.0", "hint"))
         frame, content = card()
         for title, value in (("Компьютер", platform.node()), ("Ядро Linux", platform.release()),
                              ("Архитектура", platform.machine()),
@@ -499,7 +545,7 @@ class Center(QWidget):
 
     def change(self, name, value):
         self.cfg[name] = value
-        if name == "accent":
+        if name in ("accent", "theme"):
             style(self.cfg)
             self.select(self.stack.currentIndex())
         self.update_state()
@@ -550,8 +596,15 @@ class Center(QWidget):
             self.demo.reset_windows()
             self.demo.last_mode = mode
         self.demo.update()
-        if getattr(self, "scene", None) != self.cfg["scene"]:
-            self.scene = self.cfg["scene"]
+        key = self.cfg["theme"]
+        self.theme_picker_main.set_theme(key)
+        if self.theme_picker_setup is not None:
+            self.theme_picker_setup.set_theme(key)
+        self.classic.setVisible(key == themes.CLASSIC)
+        for b in self.scenes.buttons():
+            b.setVisible(key == themes.CLASSIC)
+        if getattr(self, "scene", None) != themes.scene(self.cfg):
+            self.scene = themes.scene(self.cfg)
             from wallpaper import wallpaper
             self.landscape.setPixmap(QPixmap.fromImage(wallpaper(self.scene, 1440, 480)))
         for b, col in zip(self.colors, prefs.ACCENTS):
@@ -649,6 +702,8 @@ def main(argv):
         app.setApplicationName("atom-" + action)
         app.setWindowIcon(QIcon(str(HERE / "atom.svg")))
         style(cfg)
+        if prefs.runtime() and action != "settings":
+            app.theme_watch = follow_style(app, prefs.runtime(), cfg)
         if action in ("launcher", "windows", "logout"):
             from launcher import Launcher, ExitDialog
             window = ExitDialog() if action == "logout" else Launcher(action == "windows", cfg)

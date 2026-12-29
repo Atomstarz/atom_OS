@@ -4,6 +4,7 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QPushButton, QWidget
 
 from wallpaper import wallpaper
+import themes
 
 
 class Playground(QWidget):
@@ -99,8 +100,8 @@ class Playground(QWidget):
         self.drag = None
 
     def paintEvent(self, event):
-        if self.scene != self.cfg["scene"]:
-            self.scene = self.cfg["scene"]
+        if self.scene != themes.scene(self.cfg):
+            self.scene = themes.scene(self.cfg)
             self.sky = wallpaper(self.scene, 1440, 540)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -108,15 +109,16 @@ class Playground(QWidget):
         clip.addRoundedRect(QRectF(self.rect()), 12, 12)
         p.setClipPath(clip)
         p.drawImage(self.rect(), self.sky)
-        accent = QColor(self.cfg["accent"])
-        p.fillRect(0, 0, self.width(), 21, QColor("#10191d"))
+        theme = themes.get(self.cfg["theme"])
+        accent = QColor(theme.accent if theme else self.cfg["accent"])
+        p.fillRect(0, 0, self.width(), 21, QColor(theme.rail if theme else "#10191d"))
         p.setPen(accent)
         p.setFont(QFont("DejaVu Sans", 8, QFont.Bold))
         p.drawText(12, 15, "atom")
         p.setFont(QFont("DejaVu Sans", 8))
         if not self.closed:
             p.drawText(65, 15, "   ".join(str(i) for i in range(1, self.cfg["desks"]+1)))
-        p.setPen(QColor("#c7d7d9"))
+        p.setPen(QColor(theme.text if theme else "#c7d7d9"))
         p.drawText(self.width()-110, 15, "Предпросмотр")
         order = self.visible_order()
         for i in order:
@@ -125,19 +127,19 @@ class Playground(QWidget):
             p.save()
             p.translate(rect.topLeft())
             w, h = rect.width(), rect.height()
-            p.setBrush(QColor("#131d21"))
+            p.setBrush(QColor(theme.base if theme else "#131d21"))
             p.setPen(QPen(accent if i == order[-1] else QColor("#425459"), 1))
             p.drawRoundedRect(0, 0, w-1, h-1, 6, 6)
             p.setClipRect(2, 2, w-4, h-4)
-            p.fillRect(1, 1, w-2, 21, QColor("#213036"))
-            p.setPen(QColor("#c4d2d6"))
+            p.fillRect(1, 1, w-2, 21, QColor(theme.selected if theme else "#213036"))
+            p.setPen(QColor(theme.text if theme else "#c4d2d6"))
             p.drawText(9, 15, ("Терминал", "Файлы", "Настройки")[n])
             p.drawText(w-19, 15, "×")
             if n == 0:
                 p.setFont(QFont("DejaVu Sans Mono", 8))
                 p.setPen(accent)
                 p.drawText(10, 41, "~ $ uname -s")
-                p.setPen(QColor("#c9d3d5"))
+                p.setPen(QColor(theme.text if theme else "#c9d3d5"))
                 p.drawText(10, 58, "Linux")
                 p.setPen(accent)
                 p.drawText(10, 75, "~ $ ▏")

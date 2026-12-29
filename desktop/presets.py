@@ -9,13 +9,14 @@ import stat
 from uuid import uuid4
 
 import atom_profile as prefs
+import themes
 
 FORMAT = "atom.desktop.profile"
 MAX_SIZE = 64 * 1024
 GROUPS = {
     "windows": ("Окна", ("mode", "gap")),
     "panel": ("Панель", ("panel",)),
-    "appearance": ("Оформление", ("accent", "scene")),
+    "appearance": ("Оформление", ("accent", "scene", "theme")),
     "desktops": ("Рабочие столы", ("desks", "names")),
     "placement": ("Программы по столам", ("placement",)),
     "input": ("Мышь и клавиши", ("fixed", "letters", "keys", "drag", "hover")),
@@ -115,6 +116,8 @@ def describe(group, cfg):
         hidden = [title for key, title in prefs.PANEL_ITEMS.items() if not panel[key]]
         return f"{position} · {height} px · " + ("скрыто " + ", ".join(hidden) if hidden else "все элементы")
     if group == "appearance":
+        if cfg["theme"] != themes.CLASSIC:
+            return themes.NAMES[cfg["theme"]]
         return prefs.SCENES[cfg["scene"]] + " · " + cfg["accent"]
     if group == "desktops":
         names = [prefs.desk_name(cfg, n) for n in range(1, cfg["desks"] + 1)]
@@ -195,7 +198,10 @@ def read(path):
     if (not isinstance(data, dict) or set(data) != {"format", "version", "name", "settings"}
             or data["format"] != FORMAT or type(data["version"]) is not int or data["version"] != 1):
         raise ValueError("Неизвестный формат. Выбери JSON, созданный через «Экспорт».")
-    return Preset(data["name"], data["settings"]).validate()
+    settings = data["settings"]
+    if isinstance(settings, dict) and "accent" in settings and "scene" in settings:
+        settings.setdefault("theme", themes.CLASSIC)
+    return Preset(data["name"], settings).validate()
 
 
 def folder():

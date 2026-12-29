@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLa
 
 import atom_profile as prefs
 import presets
+import themes
 import profile_start
 from placement import Placement
 from profile_widgets import button, combo, label
@@ -95,6 +96,9 @@ class Editor(QDialog):
         windows.addWidget(self.mode, 1)
         windows.addWidget(self.gap)
         form.addRow("Окна и отступ", windows)
+        self.theme = combo(list(themes.NAMES.values()), list(themes.NAMES).index(cfg["theme"]))
+        self.theme.currentIndexChanged.connect(self.sync)
+        form.addRow("Палитра", self.theme)
         self.scene = combo(prefs.SCENES, cfg["scene"])
         self.color = combo(("Мята", "Голубой", "Сирень", "Песок", "Коралл", "Серый"),
                            prefs.ACCENTS.index(cfg["accent"]))
@@ -102,7 +106,7 @@ class Editor(QDialog):
         appearance.setSpacing(8)
         appearance.addWidget(self.scene)
         appearance.addWidget(self.color)
-        form.addRow("Обои и акцент", appearance)
+        form.addRow("Для классики", appearance)
         self.panel = button("Настроить панель…", self.edit_panel)
         form.addRow("Панель", self.panel)
         self.power = combo(presets.POWER, cfg["power"])
@@ -129,14 +133,15 @@ class Editor(QDialog):
         box.addWidget(label("Недоступные разделы можно включить на первой вкладке. "
                             "Названия столов появятся и на вкладке «По столам»."))
         box.addStretch()
-        self.fields = {"panel": [self.panel], "windows": [self.mode, self.gap], "appearance": [self.scene, self.color],
+        self.fields = {"panel": [self.panel], "windows": [self.mode, self.gap], "appearance": [self.theme],
                        "resources": [self.power, self.pause_monitor], "notifications": [self.quiet],
                        "input": [self.keys], "desktops": [self.desks, self.names],
                        "welcome": [self.welcome]}
 
     def edit_panel(self):
         from panel import edit
-        result = edit(self, dict(self.draft, mode=self.mode.currentIndex()))
+        result = edit(self, dict(self.draft, mode=self.mode.currentIndex(),
+                                 theme=list(themes.NAMES)[self.theme.currentIndex()]))
         if result is not None:
             self.draft["panel"] = result
             self.note.setText("Панель изменена в черновике. Сохрани профиль.")
@@ -193,6 +198,8 @@ class Editor(QDialog):
         self.refresh_apps()
 
     def sync(self):
+        for field in (self.scene, self.color):
+            field.setEnabled(self.choices["appearance"].isChecked() and self.theme.currentIndex() == 0)
         for key, fields in self.fields.items():
             for field in fields:
                 field.setEnabled(self.choices[key].isChecked())
@@ -250,7 +257,7 @@ class Editor(QDialog):
     def value(self):
         cfg = dict(self.draft, mode=self.mode.currentIndex(), gap=self.gap.currentIndex(),
                    power=self.power.currentIndex(), pause_monitor=self.pause_monitor.isChecked(),
-                   scene=self.scene.currentIndex(),
+                   scene=self.scene.currentIndex(), theme=list(themes.NAMES)[self.theme.currentIndex()],
                    accent=prefs.ACCENTS[self.color.currentIndex()], desks=self.desks.currentIndex()+1,
                    welcome=self.welcome.isChecked(), startup=self.entries, placement=self.placement.rules,
                    quiet=list(presets.QUIET)[self.quiet.currentIndex()])

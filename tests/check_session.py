@@ -180,7 +180,7 @@ def exercise_panel(base):
               else "target/release/atom-session")
     panel = dict(base["panel"], bottom=True, compact=True, stats=False,
                  buttons=False, profiles=False, date=False)
-    draft = dict(base, panel=panel)
+    draft = dict(base, panel=panel, theme="wada-302-day")
 
     def position():
         with sway_ipc.session(runtime) as wm:
@@ -190,6 +190,7 @@ def exercise_panel(base):
     profile.save(draft, base)
     try:
         assert position() == "bottom"
+        assert (runtime/"scenewada-302-day.png").is_file()
         with TemporaryDirectory() as work:
             Path(work, "panel").write_bytes((runtime/"panel").read_bytes())
             with subprocess.Popen([binary, "status"], stdout=subprocess.PIPE, text=True,
@@ -198,6 +199,8 @@ def exercise_panel(base):
                     assert json.loads(reader.stdout.readline())["click_events"]
                     assert reader.stdout.readline().strip() == "["
                     blocks = json.loads(reader.stdout.readline().strip().rstrip(","))
+                    from themes import get
+                    assert blocks[0]["color"] == get(draft["theme"]).accent
                     names = {row["name"] for row in blocks}
                     assert {"launcher", "settings", "logout", "windows"} <= names, names
                     assert not {"profiles", "close", "minimize", "maximize"} & names, names
@@ -208,7 +211,7 @@ def exercise_panel(base):
     finally:
         profile.save(base, draft)
     assert position() == "top"
-    print("Sway panel placement, hidden blocks and recovery controls OK", flush=True)
+    print("Wada theme, Sway panel placement, hidden blocks and recovery controls OK", flush=True)
 
 
 def check_notifications():

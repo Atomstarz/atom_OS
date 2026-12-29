@@ -195,12 +195,13 @@ fn block(name: &str, text: &str, color: &str) -> String {
     format!(r##"{{"name":"{name}","full_text":" {safe} ","color":"{color}","separator":false,"separator_block_width":8}}"##)
 }
 
-// The Python writer replaces all three lines together after a successful reload.
+// The optional fourth line carries theme colors in the same atomic snapshot.
 // The hidden names only control visibility. They never become click commands.
 struct Panel<'a> {
     mode: &'a str,
     power: &'a str,
     hidden: &'a str,
+    colors: Option<[&'a str; 3]>,
 }
 
 impl<'a> Panel<'a> {
@@ -210,6 +211,14 @@ impl<'a> Panel<'a> {
             mode: lines.next().unwrap_or("Окна"),
             power: lines.next().unwrap_or("0"),
             hidden: lines.next().unwrap_or(""),
+            colors: lines.next().and_then(|line| {
+                let mut fields = line.split_ascii_whitespace();
+                let colors = [fields.next()?, fields.next()?, fields.next()?];
+                // Color strings go straight into i3bar JSON. Accept only #RRGGBB.
+                let valid = colors.iter().all(|c| c.len() == 7 && c.starts_with('#')
+                    && c.bytes().skip(1).all(|b| b.is_ascii_hexdigit()));
+                (valid && fields.next().is_none()).then_some(colors)
+            }),
         }
     }
 
@@ -218,9 +227,7 @@ impl<'a> Panel<'a> {
     }
 
     fn blocks(&self, clock: &str, usage: &str, pressure: bool, charge: Option<(u64, bool)>) -> Vec<String> {
-        let mint = "#9ad9bc";
-        let normal = "#c0d3d4";
-        let alert = "#ff998c";
+        let [mint, normal, alert] = self.colors.unwrap_or(["#9ad9bc", "#c0d3d4", "#ff998c"]);
         let mut blocks = vec![block("launcher", "atom  ▾", mint)];
         for (key, title, color) in [
             ("files", "Файлы", normal),
@@ -243,11 +250,11 @@ impl<'a> Panel<'a> {
             blocks.push(block("monitor", &format!("BAT {percent}%"), if low { alert } else { normal }));
         }
         blocks.push(block("settings", clock, normal));
-        blocks.push(block("logout", "Выход", "#e7be8b"));
+        blocks.push(block("logout", "Выход", if self.colors.is_some() { mint } else { "#e7be8b" }));
         if self.show("buttons") {
             blocks.push(block("minimize", "−", normal));
             blocks.push(block("maximize", "□", normal));
-            blocks.push(block("close", "×", "#ffab9d"));
+            blocks.push(block("close", "×", if self.colors.is_some() { alert } else { "#ffab9d" }));
         }
         blocks
     }
@@ -312,6 +319,16 @@ fn status() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_uses_only_valid_theme_colors() {
+        let panel = Panel::parse("Окна\n0\n\n#231234 #010203 #ab1234\n");
+        let blocks = panel.blocks("10:00", "CPU", true, None);
+        assert!(blocks[0].contains("#231234"));
+        assert!(blocks[1].contains("#010203"));
+        assert!(blocks[6].contains("#ab1234"));
+        assert!(Panel::parse("Окна\n0\n\n#abcdzz #010203 #ab1234").colors.is_none());
+    }
+
     #[test]
     fn default_panel_has_original_actions() {
         let panel = Panel::parse("Свободный\n0\n\n");

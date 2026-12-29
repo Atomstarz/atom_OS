@@ -1,6 +1,7 @@
 """Paint into a QImage. No QApplication, display server or font database needed."""
 import math
 import random
+import themes
 
 from PyQt5.QtCore import Qt, QRectF
 from PyQt5.QtGui import (QColor, QImage, QLinearGradient, QPainter,
@@ -15,7 +16,9 @@ PALETTES = [
 
 def wallpaper(scene, width, height):
     rng = random.Random(37)
-    a = [QColor("#" + c) for c in PALETTES[scene].split()]
+    theme = themes.get(scene) if isinstance(scene, str) else None
+    a = ([QColor(c) for c in theme.sky + theme.hills] if theme else
+         [QColor("#" + c) for c in PALETTES[scene].split()])
     img = QImage(width, height, QImage.Format_RGB32)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
@@ -31,7 +34,7 @@ def wallpaper(scene, width, height):
     p.setPen(Qt.NoPen)
     # Keep the moon circular even on an ultrawide output.
     ratio = (width/1200)/(height/600)
-    p.setBrush(QColor(220, 244, 224, 185))
+    p.setBrush(QColor(theme.sun) if theme else QColor(220, 244, 224, 185))
     p.drawEllipse(QRectF(910, 165-26*ratio, 52, 52*ratio))
     for _ in range(165):
         p.setBrush(QColor(224, 249, 235, rng.randint(40, 165)))

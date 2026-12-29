@@ -8,6 +8,7 @@ import re
 import tempfile
 
 import sway_ipc
+import themes
 
 MODES = ("Свободный", "Тайлинг", "Гибридный")
 ACCENTS = ("#9ad9bc", "#90c4df", "#c3b4e8", "#e7be8b", "#e79899", "#ccd9dc")
@@ -115,7 +116,7 @@ def validate_shortcuts(keys):
 
 
 def defaults():
-    return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0,
+    return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0, theme=themes.CLASSIC,
                 startup=[], placement={}, panel=default_panel(), quiet=None, pause_monitor=False, desks=4,
                 names={str(i): "" for i in range(1, MAX_DESKS+1)},
                 fixed=True, letters=True, hover=False, drag="Alt",
@@ -173,6 +174,8 @@ def validate(cfg):
             not isinstance(name, str) or len(name) > 24 or (name and not name.isprintable())
             for name in names.values()):
         raise ValueError("Название рабочего стола должно содержать до 24 печатных символов")
+    if not isinstance(cfg["theme"], str) or cfg["theme"] not in themes.NAMES:
+        raise ValueError("Неизвестная палитра Atom")
     if cfg["accent"] not in ACCENTS:
         raise ValueError("Неизвестный цвет")
     validate_startup(cfg["startup"])
@@ -205,6 +208,7 @@ def read_profile(path):
         # Profiles saved before 0.5 had neither setting.
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
+        cfg.setdefault("theme", themes.CLASSIC)
         initial = defaults()
         for field in ("panel", "placement", "pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])
@@ -249,7 +253,12 @@ def config(cfg, directory):
     validate(cfg)
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(directory)):
         raise ValueError("Неподдерживаемый путь XDG_RUNTIME_DIR")
-    accent = cfg["accent"]
+    theme = themes.get(cfg["theme"])
+    accent = theme.accent if theme else cfg["accent"]
+    bar, normal, muted, inverse = ((theme.rail, theme.text, theme.dim, theme.base)
+                                   if theme else ("#10191d", "#c0d3d4", "#93a5aa", "#132820"))
+    title, text, edge, inactive = ((theme.base, theme.text, theme.edge, theme.rail)
+                                    if theme else ("#1c2a2e", "#e2ebea", "#28363b", "#141b1e"))
     login = os.getenv("ATOM_KIND") == "login"
     lines = [
         "# Atom • generated for this session",
@@ -260,9 +269,9 @@ def config(cfg, directory):
         "input type:keyboard xkb_layout us,ru",
         "input type:keyboard xkb_options grp:ctrl_space_toggle",
         f"gaps inner {cfg['gap']}",
-        f"client.focused {accent} #1c2a2e #e2ebea {accent} {accent}",
-        "client.unfocused #28363b #141b1e #93a5aa #28363b #28363b",
-        f"output * bg {directory}/scene{cfg['scene']}.png fill",
+        f"client.focused {accent} {title} {text} {accent} {accent}",
+        f"client.unfocused {edge} {inactive} {muted} {edge} {edge}",
+        f"output * bg {directory}/scene{themes.scene(cfg)}.png fill",
         "bindsym --no-repeat Mod1+Shift+Escape exec atom-ui logout",
         "bindsym --no-repeat Mod1+space exec atom-ui launcher",
         "bindsym Mod1+Return exec foot",
@@ -318,10 +327,10 @@ def config(cfg, directory):
     height = 28 if cfg["panel"]["compact"] else 34
     lines.extend(["bar {", f"    position {position}", f"    height {height}",
                   "    status_command atom-session status",
-                  "    colors {", "        background #10191d",
-                  "        statusline #c0d3d4",
-                  f"        focused_workspace {accent} {accent} #132820",
-                  "        inactive_workspace #10191d #10191d #93a5aa",
+                  "    colors {", f"        background {bar}",
+                  f"        statusline {normal}",
+                  f"        focused_workspace {accent} {accent} {inverse}",
+                  f"        inactive_workspace {bar} {bar} {muted}",
                   "    }", "}", "exec atom-services"])
     if cfg["startup"] or cfg["quiet"] is not None:
         # Only the initial Sway startup runs exec. Reloading must not duplicate clients.
@@ -420,12 +429,14 @@ def publish_panel(cfg, directory):
     hidden = " ".join(key for key in PANEL_ITEMS if not cfg["panel"][key])
     write(directory / "mode", mode)
     write(directory / "power", power)
-    write(directory / "panel", f"{mode}\n{power}\n{hidden}\n")
+    theme = themes.get(cfg["theme"])
+    colors = f"{theme.accent} {theme.text} {theme.alert}\n" if theme else ""
+    write(directory / "panel", f"{mode}\n{power}\n{hidden}\n{colors}")
 
 
 def prepare(cfg, directory):
     rendered = config(cfg, directory)
-    ensure_scene(cfg["scene"], directory)
+    ensure_scene(themes.scene(cfg), directory)
     write(directory / "sway.conf", rendered)
     publish_panel(cfg, directory)
     write(directory / "active.json", encode(cfg))
@@ -451,7 +462,7 @@ def _save(cfg, previous, *, persist=True):
             if persist and (previous != cfg or not profile_path().exists()):
                 store(cfg, previous)
             return
-        ensure_scene(cfg["scene"], directory)
+        ensure_scene(themes.scene(cfg), directory)
         change_mode = active["mode"] != cfg["mode"]
         try:
             # Only publish the new mode to the bar after Sway accepts it.

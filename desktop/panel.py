@@ -3,6 +3,7 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QCheckBox, QDialog, QGridLayout, QHBoxLayout, QVBoxLayout
 
 import atom_profile as prefs
+import themes
 from profile_widgets import button, label
 
 
@@ -36,7 +37,10 @@ class Panel(QDialog):
         self.preview = label("", "hint")
         self.preview.setAccessibleName("Пример панели")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#10191d; padding:9px; border-radius:6px;")
+        theme = themes.get(cfg["theme"])
+        bg = theme.rail if theme else "#10191d"
+        fg = theme.accent if theme else cfg["accent"]
+        self.preview.setStyleSheet(f"background:{bg}; color:{fg}; padding:9px; border-radius:6px;")
         root.addWidget(self.preview)
         grid = QGridLayout()
         grid.setVerticalSpacing(10)
