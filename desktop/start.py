@@ -160,7 +160,9 @@ def start(mode):
         raise SystemExit("Atom: перед обновлением выйдите из сеанса Atom.")
     runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
     display = os.getenv("WAYLAND_DISPLAY")
-    if not runtime.is_absolute() or not display or not (runtime / display).is_socket():
+    if mode == "update" and not runtime.is_absolute():
+        raise SystemExit("Atom: войдите в свою учётную запись в консоли.")
+    if mode != "update" and (not runtime.is_absolute() or not display or not (runtime / display).is_socket()):
         raise SystemExit("Atom: откройте терминал в KDE Wayland.")
     launcher = str(ROOT / "atom") if mode == "source" else "/usr/bin/atom-desktop"
     with (runtime / "atom-update.lock").open("a") as lock:
@@ -176,14 +178,16 @@ def start(mode):
                 update_source(ROOT)
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError,
                 zipfile.BadZipFile, zlib.error, EOFError) as err:
-            if mode == "install":
+            if mode in ("install", "update"):
                 raise SystemExit(f"Atom: не удалось установить пакет. {err}") from err
             message(f"Обновление пропущено. {err} Запускаю локальную версию.")
+        if mode == "update":
+            return
         os.execl(launcher, launcher, "session")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["package"], ["source"], ["install"]):
+    if sys.argv[1:] not in (["package"], ["source"], ["install"], ["update"]):
         sys.exit("Используйте atom-desktop start или ./atom start")
     try:
         start(sys.argv[1])
