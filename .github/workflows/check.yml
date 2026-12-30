@@ -86,3 +86,26 @@ jobs:
           path: images/
           compression-level: 0
           if-no-files-found: error
+  alongside:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[install]'))
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: atom-debian13-amd64
+          path: dist
+          digest-mismatch: error
+      - name: Boot the installed root from a disposable GPT image (BIOS and UEFI)
+        run: |
+          docker run --rm --cap-add=SYS_ADMIN --security-opt apparmor=unconfined \
+            -v "$PWD/installer:/installer:ro" -v "$PWD/dist:/input:ro" \
+            -e DEBIAN_FRONTEND=noninteractive debian:trixie sh -ec '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends mmdebstrap ca-certificates python3 systemd fdisk e2fsprogs grub-common grub-pc-bin grub-efi-amd64-bin xorriso mtools qemu-system-x86 seabios ovmf
+              python3 /installer/check_boot.py
+            '
