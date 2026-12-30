@@ -159,3 +159,42 @@ class Alongside(unittest.TestCase):
     def test_no_interpolation(self):
         with self.assertRaises(ValueError):
             app.menu(UID + "; echo error")
+
+    def test_refuse_mismatched_kernel(self):
+        for path in ("etc", "usr/bin", "boot"):
+            (self.root / path).mkdir(parents=True)
+        (self.root / "etc/atom-root").write_text(UID)
+        (self.root / "usr/bin/atom-desktop").touch()
+        for name, version in (("vmlinuz", "1"), ("initrd.img", "2")):
+            target = f"boot/{name}-{version}"
+            (self.root / target).write_bytes(b"test")
+            (self.root / name).symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "Версии"):
+            app.check_root(self.root, UID)
+
+    def test_plan_and_confirmation_do_not_write(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        device = DEVICE | {"path": "/dev/fake"}
+        args = SimpleNamespace(action="plan", package_dir=self.root, user="alan")
+        root = self.root / "empty"
+        root.mkdir()
+        with patch.object(app, "check_host"), patch.object(app, "target", return_value=device), \
+                patch.object(app, "mounted", side_effect=lambda d: nullcontext(root)) as mounted, \
+                patch.object(app.shutil, "which", return_value="/usr/bin/mmdebstrap"), \
+                patch.object(app, "stage_package", return_value=Path("ok.deb")), \
+                patch.object(app, "output", return_value=UID), patch.object(app, "run") as run, \
+                patch.object(app.tempfile, "TemporaryDirectory", side_effect=lambda **kw: nullcontext(str(self.root))), \
+                patch.object(app, "confirm", side_effect=ValueError("cancelled")) as confirm, \
+                patch.object(app, "bootstrap") as install, patch.object(app, "update_menu") as update:
+            app.execute(args)
+            confirm.assert_not_called()
+            args.action = "install"
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                app.execute(args)
+            confirm.assert_called_once_with("INSTALL " + UID)
+            self.assertEqual(mounted.call_count, 2)
+            self.assertTrue(all(c.args == (device,) and not c.kwargs for c in mounted.call_args_list))
+            self.assertTrue(all(c.args == ("e2fsck", "-fn", "/dev/fake") for c in run.call_args_list))
+            install.assert_not_called()
+            update.assert_not_called()

@@ -142,6 +142,7 @@ def check_root(root, fsid):
     require((root / "etc/atom-root").read_text().strip() == fsid and
             (root / "usr/bin/atom-desktop").is_file() and not (root / "etc/atom-live").exists(),
             "Нет отметки о завершении установки Atom.")
+    versions = []
     for name in ("vmlinuz", "initrd.img"):
         link = root / name
         require(link.is_symlink(), f"Нет ссылки /{name}.")
@@ -149,6 +150,8 @@ def check_root(root, fsid):
         require(re.fullmatch(r"boot/" + re.escape(name) + r"-[a-zA-Z0-9.+~-]+", rel)
                 and (root / rel).is_file() and (root / rel).stat().st_size,
                 f"Нет загрузочного файла /{name}.")
+        versions.append(rel.removeprefix("boot/" + name + "-"))
+    require(versions[0] == versions[1], "Версии ядра и initramfs не совпадают.")
 
 
 def bootstrap(root, deb, fsid, user, password):
@@ -251,7 +254,7 @@ def confirm(text):
             "Операция отменена.")
 
 
-def execute(args):
+def check_host():
     require(os.geteuid() == 0, "Для проверки раздела запустите через sudo.")
     require(Path("/etc/debian_version").read_text().startswith("13") and
             output("dpkg", "--print-architecture") == "amd64" and
@@ -260,6 +263,10 @@ def execute(args):
             b"gnulinux-simple-" in CONFIG.read_bytes(), "Не найден обычный GRUB Debian.")
     for name in ("grub-mkconfig", "grub-script-check", "grub-probe"):
         require(shutil.which(name), "Нет команды " + name)
+
+
+def execute(args):
+    check_host()
     if args.action == "remove-menu":
         found = re.search(r"--id atom-os-([a-f0-9-]+)", HOOK.read_text())
         require(found, "Нет записи Atom OS.")
@@ -268,6 +275,9 @@ def execute(args):
         print("Пункт Atom удалён. Раздел и данные сохранены.")
         return
     require(not os.path.lexists(HOOK), "Файл 42_atom_os уже существует. Перезаписи не будет.")
+    if args.action in ("plan", "install"):
+        check_user(args.user)
+        require(shutil.which("mmdebstrap"), "Установите mmdebstrap.")
     d = target()
     fsid = d["uuid"]
     print(f"Цель: {d['path']} · {d['size']/1024**3:.1f} ГиБ · {LABEL} · UUID={fsid}")
@@ -281,9 +291,8 @@ def execute(args):
                 "GRUB не распознал UUID раздела.")
     if args.action == "add-menu":
         confirm("ADD " + fsid)
+        require(target() == d, "Разметка изменилась.")
     else:
-        check_user(args.user)
-        require(shutil.which("mmdebstrap"), "Установите mmdebstrap.")
         with tempfile.TemporaryDirectory(prefix="atom-deb-", dir="/var/tmp") as tmp:
             deb = stage_package(args.package_dir.resolve(), Path(tmp))
             print(f"{deb.name} · пользователь {args.user} · меню GRUB на 8 секунд.")
