@@ -12,6 +12,7 @@ from gi.repository import Gio, GLib
 from PyQt5.QtCore import QCoreApplication, QEvent, Qt
 from PyQt5.QtWidgets import QApplication
 import atom_profile as p
+import places
 from files import Files, child, rename, transfer
 from launcher import Launcher, matches, windows
 from monitor import snapshot
@@ -85,6 +86,14 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(view.current, Path.home() / "Downloads")
         else:
             self.assertIn("Папка недоступна", view.note.text())
+        favorite = self.root / "плавание"
+        favorite.mkdir()
+        places.change(favorite, True)
+        view.refresh()
+        self.assertEqual(view.rail.count(), 6)
+        self.assertEqual(view.rail.item(5).text(), "★  плавание")
+        view.rail.itemActivated.emit(view.rail.item(5))
+        self.assertEqual(view.current, favorite)
 
     def test_reject_unsafe_names(self):
         for name in ("", " ", ".", "..", "a/b", "/absolute", "a\0b"):

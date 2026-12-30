@@ -384,11 +384,6 @@ class Files(QWidget):
         self.rail.setAccessibleName("Боковая навигация файлов")
         self.rail.setFixedWidth(144)
         self.rail.setToolTip("Быстрый переход к основным папкам")
-        for title, path in self.sidebar_places():
-            item = QListWidgetItem(title)
-            item.setData(Qt.UserRole, os.fspath(path))
-            item.setToolTip(os.fspath(path))
-            self.rail.addItem(item)
         self.rail.itemActivated.connect(self.open_sidebar)
         layout.addWidget(self.rail)
         content = QWidget()
@@ -485,8 +480,42 @@ class Files(QWidget):
         return (("Домой", home), ("Загрузки", home / "Downloads"),
                 ("Документы", home / "Documents"), ("Снимки", home / "Pictures"))
 
+    def rebuild_sidebar(self):
+        """Keep the quick rail in sync with the same bookmark file as Ctrl+B."""
+        selected = self.current if self.page is not None else None
+        static = self.sidebar_places()
+        paths = {path for _, path in static}
+        try:
+            favorites = [path for path in places.read() if path not in paths]
+        except (OSError, ValueError) as err:
+            favorites = []
+            if self.page is not None:
+                self.note.setText(str(err))
+        self.rail.blockSignals(True)
+        self.rail.clear()
+        for title, path in static:
+            item = QListWidgetItem(title)
+            item.setData(Qt.UserRole, os.fspath(path))
+            item.setToolTip(os.fspath(path))
+            self.rail.addItem(item)
+        if favorites:
+            heading = QListWidgetItem("Избранное")
+            heading.setFlags(Qt.NoItemFlags)
+            self.rail.addItem(heading)
+            for path in favorites:
+                item = QListWidgetItem("★  " + (path.name or "/"))
+                item.setData(Qt.UserRole, os.fspath(path))
+                item.setToolTip(os.fspath(path))
+                self.rail.addItem(item)
+        self.rail.blockSignals(False)
+        if selected is not None:
+            self.sync_sidebar()
+
     def open_sidebar(self, item):
-        path = Path(item.data(Qt.UserRole))
+        raw = item.data(Qt.UserRole)
+        if not raw:
+            return
+        path = Path(raw)
         if not path.is_dir():
             self.note.setText("Папка недоступна · " + str(path))
             return
@@ -496,7 +525,8 @@ class Files(QWidget):
         current = self.current
         for i in range(self.rail.count()):
             item = self.rail.item(i)
-            item.setSelected(Path(item.data(Qt.UserRole)) == current)
+            raw = item.data(Qt.UserRole)
+            item.setSelected(bool(raw) and Path(raw) == current)
 
     def make_pane(self):
         pane = QTabWidget()
@@ -644,6 +674,7 @@ class Files(QWidget):
         if self.page is None:
             return
         self.path.setText(str(self.current))
+        self.rebuild_sidebar()
         self.sync_sidebar()
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
         self.tabs.setTabToolTip(self.tabs.currentIndex(), str(self.current))
@@ -716,6 +747,7 @@ class Files(QWidget):
         else:
             message = "Папка уже в избранном" if add else "Папка уже убрана из избранного"
         self.note.setText(message + " · " + (path.name or "/"))
+        self.rebuild_sidebar()
 
     def bookmarks(self):
         try:
