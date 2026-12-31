@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT/"desktop"))
 import atom_profile as prefs
 import terminal
 import themes
+import presets
 
 
 class Terminal(unittest.TestCase):
@@ -47,6 +48,31 @@ class Terminal(unittest.TestCase):
         self.assertIn("Mod1+Return exec foot\n", prefs.config(prefs.defaults(), self.root))
         self.assertEqual(ini.read_text(), original)
 
+    def test_old_profile_and_optional_section(self):
+        cfg = prefs.defaults()
+        del cfg["terminal"]
+        import json
+        path = self.root/"old.json"
+        path.write_text(json.dumps(cfg))
+        converted = prefs.read_profile(path)
+        self.assertEqual(converted, prefs.defaults())
+        self.assertNotIn("terminal", json.loads(path.read_text()))
+        converted["terminal"] = dict(palette=False, size=14, lines=500)
+        self.assertEqual(terminal.options(converted),
+                         ["--override=font=monospace:size=14", "--override=scrollback.lines=500"])
+        preset = presets.capture("Код", converted, ["terminal"])
+        self.assertEqual(preset.overlay(prefs.defaults()), converted)
+        self.assertIn("500 строк", presets.detail(preset, prefs.defaults()))
+        self.assertEqual(presets.templates()["gaming"].overlay(converted)["terminal"], converted["terminal"])
+
+    def test_reject_invalid_or_injected_settings(self):
+        for field, value in (("size", "10; exec bad"), ("size", 500), ("lines", True),
+                             ("palette", 1), ("lines", -20), ("command", "whoami")):
+            cfg = prefs.defaults()
+            cfg["terminal"][field] = value
+            with self.assertRaises(ValueError):
+                prefs.config(cfg, self.root)
+
     def test_all_palettes_legible_and_no_shell_syntax(self):
         for theme in themes.NAMES:
             args = terminal.options(dict(prefs.defaults(), theme=theme))
@@ -63,7 +89,8 @@ class Terminal(unittest.TestCase):
     @unittest.skipUnless(shutil.which("foot"), "foot is verified on Debian in CI")
     def test_real_foot_config(self):
         for theme in themes.NAMES:
-            args = terminal.options(dict(prefs.defaults(), theme=theme))
+            args = terminal.options(dict(prefs.defaults(), theme=theme,
+                                         terminal=dict(size=14, lines=2500, palette=True)))
             subprocess.run(["foot", "--check-config", *args], check=True, timeout=5)
 
     def test_info_needs_no_display_or_password(self):

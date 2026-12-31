@@ -17,6 +17,7 @@ import packages
 import shortcuts
 import themes
 import terminal
+import terminal_ui
 import theme_ui
 from identity import Mark
 
@@ -291,6 +292,10 @@ class Center(QWidget):
         if not QProcess.startDetached(exe, args):
             self.message.setText("Ошибка запуска · " + name)
 
+    def preview_terminal(self):
+        if not QProcess.startDetached("foot", terminal.options(self.cfg)):
+            self.message.setText("Не удалось открыть терминал foot.")
+
     def theme_picker(self, box):
         frame, inside = card()
         inside.addWidget(text("Палитра · Atom и 12 сочетаний Сандзо Вады", "label", True))
@@ -472,10 +477,13 @@ class Center(QWidget):
         box.addWidget(frame)
         frame, content = card()
         content.addLayout(line(text("Терминал", "label"), None,
-                               button("Открыть", lambda: self.start_tool("foot"))))
+                               button("Открыть для пробы", self.preview_terminal)))
         info = text(terminal.help_text(), "dim", True)
         info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         content.addWidget(info)
+        self.terminal = terminal_ui.Options(self.cfg["terminal"])
+        self.terminal.changed.connect(lambda value: self.change("terminal", value))
+        content.addWidget(self.terminal)
         box.addWidget(frame)
         frame, content = card()
         self.power = QComboBox()
@@ -587,6 +595,7 @@ class Center(QWidget):
                                 + ("Мышь работает в любом режиме." if self.cfg["letters"] else
                                    "Сочетания отключены, назначения сохранены."))
         self.power.setCurrentIndex(self.cfg["power"])
+        self.terminal.reset(self.cfg["terminal"])
         self.pause_monitor.setChecked(self.cfg["pause_monitor"])
         self.welcome.setChecked(self.cfg["welcome"])
         self.modes.button(mode).setChecked(True)

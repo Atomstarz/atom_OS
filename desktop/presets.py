@@ -9,6 +9,7 @@ import stat
 from uuid import uuid4
 
 import atom_profile as prefs
+import terminal
 import themes
 
 FORMAT = "atom.desktop.profile"
@@ -17,6 +18,7 @@ GROUPS = {
     "windows": ("Окна", ("mode", "gap")),
     "panel": ("Панель", ("panel",)),
     "appearance": ("Оформление", ("accent", "scene", "theme")),
+    "terminal": ("Терминал", ("terminal",)),
     "desktops": ("Рабочие столы", ("desks", "names")),
     "placement": ("Программы по столам", ("placement",)),
     "input": ("Мышь и клавиши", ("fixed", "letters", "keys", "drag", "hover")),
@@ -119,6 +121,10 @@ def describe(group, cfg):
         if cfg["theme"] != themes.CLASSIC:
             return themes.NAMES[cfg["theme"]]
         return prefs.SCENES[cfg["scene"]] + " · " + cfg["accent"]
+    if group == "terminal":
+        value = cfg["terminal"]
+        palette = "Палитра Atom" if value["palette"] else "Цвета foot"
+        return f"{palette} · шрифт {terminal.SIZES[value['size']]} · прокрутка {terminal.LINES[value['lines']]}"
     if group == "desktops":
         names = [prefs.desk_name(cfg, n) for n in range(1, cfg["desks"] + 1)]
         return "  /  ".join(names)

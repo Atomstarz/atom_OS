@@ -118,7 +118,8 @@ def validate_shortcuts(keys):
 
 def defaults():
     return dict(mode=0, gap=12, power=0, welcome=True, accent=ACCENTS[0], scene=0, theme=themes.CLASSIC,
-                startup=[], placement={}, panel=default_panel(), quiet=None, pause_monitor=False, desks=4,
+                startup=[], placement={}, panel=default_panel(), terminal=terminal.defaults(),
+                quiet=None, pause_monitor=False, desks=4,
                 names={str(i): "" for i in range(1, MAX_DESKS+1)},
                 fixed=True, letters=True, hover=False, drag="Alt",
                 keys={k: ("Off" if k in OPTIONAL else v[1]) for k, v in BINDINGS.items()})
@@ -182,6 +183,7 @@ def validate(cfg):
     validate_startup(cfg["startup"])
     validate_placement(cfg["placement"])
     validate_panel(cfg["panel"])
+    terminal.validate(cfg["terminal"])
     if cfg["quiet"] is not None and type(cfg["quiet"]) is not bool:
         raise ValueError("Неверный режим уведомлений")
     validate_shortcuts(cfg["keys"])
@@ -210,6 +212,7 @@ def read_profile(path):
         cfg.setdefault("power", 0)
         cfg.setdefault("welcome", True)
         cfg.setdefault("theme", themes.CLASSIC)
+        cfg.setdefault("terminal", terminal.defaults())
         initial = defaults()
         for field in ("panel", "placement", "pause_monitor", "quiet", "startup", "desks", "names", "fixed", "letters", "hover", "drag"):
             cfg.setdefault(field, initial[field])

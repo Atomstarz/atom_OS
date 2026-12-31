@@ -310,6 +310,15 @@ class Interface(Sandbox):
         self.assertEqual(self.base["names"]["2"], "")
         self.assertFalse(prefs.profile_path().exists())
 
+    def test_terminal_section_is_optional(self):
+        editor = self.view(profile_editor.Editor(None, self.base, self.full))
+        editor.terminal.lines.setCurrentIndex(editor.terminal.lines.findData(500))
+        self.assertEqual(editor.value().settings["terminal"]["lines"], 500)
+        editor.choices["terminal"].click()
+        self.assertFalse(editor.terminal.isEnabled())
+        self.assertNotIn("terminal", editor.value().settings)
+        self.assertEqual(self.base["terminal"]["lines"], 0)
+
     def test_edit_input_in_draft_and_detect_conflict(self):
         from profile_controls import Input
         editor = self.view(profile_editor.Editor(None, self.base, self.full))

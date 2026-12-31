@@ -191,6 +191,19 @@ class Desktop(Sandbox):
         win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_terminal_preview_only_uses_draft(self):
+        options = self.win.terminal
+        options.palette.click()
+        options.size.setCurrentIndex(options.size.findData(14))
+        options.size.activated[int].emit(options.size.currentIndex())
+        self.assertEqual(self.win.cfg["terminal"], dict(palette=False, size=14, lines=0))
+        with patch("main.QProcess.startDetached", return_value=True) as start:
+            self.win.preview_terminal()
+            start.assert_called_once_with("foot", ["--override=font=monospace:size=14"])
+        self.assertTrue(p.load()["terminal"]["palette"])
+        self.win.reset(self.cfg)
+        self.assertEqual(options.value(), self.cfg["terminal"])
+
     def test_merge_independent_shortcuts(self):
         self.win.key("terminal", "A")
         p.save(dict(self.cfg, keys=dict(self.cfg["keys"], files="B")))

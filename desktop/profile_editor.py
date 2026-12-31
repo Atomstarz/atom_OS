@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLa
 import atom_profile as prefs
 import presets
 import themes
+import terminal_ui
 import profile_start
 from placement import Placement
 from profile_widgets import button, combo, label
@@ -109,6 +110,8 @@ class Editor(QDialog):
         form.addRow("Для классики", appearance)
         self.panel = button("Настроить панель…", self.edit_panel)
         form.addRow("Панель", self.panel)
+        self.terminal = terminal_ui.Options(cfg["terminal"])
+        form.addRow("Терминал", self.terminal)
         self.power = combo(presets.POWER, cfg["power"])
         form.addRow("Панель и монитор", self.power)
         self.pause_monitor = QCheckBox("Ставить монитор на паузу в фоне")
@@ -136,7 +139,7 @@ class Editor(QDialog):
         self.fields = {"panel": [self.panel], "windows": [self.mode, self.gap], "appearance": [self.theme],
                        "resources": [self.power, self.pause_monitor], "notifications": [self.quiet],
                        "input": [self.keys], "desktops": [self.desks, self.names],
-                       "welcome": [self.welcome]}
+                       "welcome": [self.welcome], "terminal": [self.terminal]}
 
     def edit_panel(self):
         from panel import edit
@@ -256,6 +259,7 @@ class Editor(QDialog):
 
     def value(self):
         cfg = dict(self.draft, mode=self.mode.currentIndex(), gap=self.gap.currentIndex(),
+                   terminal=self.terminal.value(),
                    power=self.power.currentIndex(), pause_monitor=self.pause_monitor.isChecked(),
                    scene=self.scene.currentIndex(), theme=list(themes.NAMES)[self.theme.currentIndex()],
                    accent=prefs.ACCENTS[self.color.currentIndex()], desks=self.desks.currentIndex()+1,

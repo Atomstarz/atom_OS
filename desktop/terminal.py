@@ -5,6 +5,21 @@ import sys
 
 import themes
 
+SIZES = {0: "Как в foot", **{i: f"{i} пт" for i in (9, 10, 11, 12, 13, 14, 16, 18, 20)}}
+LINES = {0: "Как в foot", **{i: f"{i} строк" for i in (500, 1000, 2500, 5000, 10000, 20000)}}
+
+
+def defaults():
+    return dict(palette=True, size=0, lines=0)
+
+
+def validate(value):
+    if (not isinstance(value, dict) or value.keys() != defaults().keys()
+            or type(value["palette"]) is not bool
+            or type(value["size"]) is not int or value["size"] not in SIZES
+            or type(value["lines"]) is not int or value["lines"] not in LINES):
+        raise ValueError("Неверные настройки терминала")
+
 
 def personal_config():
     directory = Path(os.getenv("XDG_CONFIG_HOME") or Path.home()/".config")
@@ -14,6 +29,15 @@ def personal_config():
 def options(cfg):
     if personal_config():
         return []
+    settings = cfg["terminal"]
+    validate(settings)
+    args = []
+    if settings["size"]:
+        args.append(f"--override=font=monospace:size={settings['size']}")
+    if settings["lines"]:
+        args.append(f"--override=scrollback.lines={settings['lines']}")
+    if not settings["palette"]:
+        return args
     theme = themes.get(cfg["theme"])
     bg, fg, accent, dim = ((theme.base, theme.text, theme.accent, theme.dim) if theme else
                            ("#10191d", "#e2ebea", cfg["accent"], "#95a9aa"))
@@ -26,7 +50,7 @@ def options(cfg):
     for i, tone in enumerate(ansi.split(), 1):
         colors[f"regular{i}"] = "#" + tone
         colors[f"bright{i}"] = themes.mix("#" + tone, fg, .20)
-    return ["--override=pad=10x8", *(
+    return [*args, "--override=pad=10x8", *(
         f"--override=colors.{key}={value[1:]}" for key, value in colors.items())]
 
 
@@ -55,7 +79,7 @@ def help_text():
     else:
         mode = "Права sudo определяют настройки учётной записи Debian."
     style = ("Личный foot.ini" if personal_config() else
-             "Палитра Atom" if session_options() else "Настройки foot")
+             "Настройки Atom" if session_options() else "Настройки foot")
     info = (f"{mode}\n{style}  ·  Alt+Enter открывает терминал в Atom.\n"
             "Ctrl+Shift+C / V — копировать и вставить. Ctrl+Shift+R — поиск по выводу.")
     if can_try:
