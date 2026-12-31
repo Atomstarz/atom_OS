@@ -33,7 +33,8 @@ def github(endpoint, output=None):
 def latest():
     """A later successful desktop build need not include a Live ISO."""
     items = github(f"artifacts?name={NAME}&per_page=100")["artifacts"]
-    for item in sorted(items, key=lambda a: a["id"], reverse=True):
+    # Artifact IDs are not chronological, even for uploads minutes apart.
+    for item in sorted(items, key=lambda a: a["created_at"], reverse=True):
         job = item.get("workflow_run") or {}
         if (item.get("name") != NAME or item.get("expired") is not False
                 or job.get("head_branch") != "main"

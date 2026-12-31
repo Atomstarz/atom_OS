@@ -33,6 +33,7 @@ class LiveISO(unittest.TestCase):
             if extra:
                 z.writestr("../unexpected", "unexpected")
         metadata = dict(name=live.NAME, workflow_run=self.job, id=1, expired=False,
+                        created_at="2026-12-31T15:37:26Z",
                         size_in_bytes=data.tell(), digest="sha256:" + hashlib.sha256(data.getvalue()).hexdigest())
         return data, metadata
 
@@ -40,11 +41,19 @@ class LiveISO(unittest.TestCase):
         _, good = self.archive()
         other = dict(good, id=4, workflow_run=dict(self.job, head_branch="testing"))
         expired = dict(good, id=3, expired=True)
-        untested = dict(good, id=2, workflow_run=dict(self.job, id=15))
+        untested = dict(good, id=2, workflow_run=dict(self.job, id=15), created_at="2026-12-31T15:38:00Z")
         with patch.object(live, "github", side_effect=[dict(artifacts=[good, other, expired, untested]),
                                                       dict(self.run, conclusion=None), self.run]) as api:
             self.assertEqual(live.latest(), good)
             self.assertEqual(api.call_count, 3)
+
+    def test_artifact_ids_do_not_determine_age(self):
+        _, later = self.archive()
+        earlier = dict(later, id=23, workflow_run=dict(self.job, id=13),
+                       created_at="2026-12-31T15:30:00Z")
+        with patch.object(live, "github", side_effect=[dict(artifacts=[earlier, later]), self.run]) as api:
+            self.assertEqual(live.latest(), later)
+            api.assert_called_with("runs/14")
 
     def test_no_wrong_workflow_or_commit(self):
         _, good = self.archive()
