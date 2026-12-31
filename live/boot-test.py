@@ -200,6 +200,5 @@ def check(iso, efi, admin=False):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), "--efi" in sys.argv)
-    if "--efi" not in sys.argv:
-        check(Path(sys.argv[1]), False, admin=True)
+    for privileged in (False, True):
+        check(Path(sys.argv[1]), "--efi" in sys.argv, admin=privileged)
