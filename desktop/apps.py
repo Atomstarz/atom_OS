@@ -95,8 +95,9 @@ class Review(QDialog):
         layout.setSpacing(12)
         title = packages.ACTIONS[plan.action]
         layout.addWidget(label((title + " " + plan.name).strip(), "label"))
-        warning = label("Изменения затронут всю систему, включая KDE. "
-                        "После подтверждения откроется терминал для sudo.", "hint")
+        scope = ("Пакеты Live займут место в памяти до выключения." if packages.live_admin()
+                 else "Изменения затронут всю систему, включая KDE.")
+        warning = label(scope + " После подтверждения откроется терминал для sudo.", "hint")
         warning.setWordWrap(True)
         layout.addWidget(warning)
         if plan.action == "remove":
@@ -150,7 +151,9 @@ class Apps(QWidget):
         self.sync.clicked.connect(lambda: self.request("refresh"))
         head.addWidget(self.sync)
         root.addLayout(head)
-        hint = self.restriction or "Пакеты Debian общие для Atom и KDE. Перед изменениями можно проверить план."
+        hint = self.restriction or (
+            "Live + sudo · Начни с «Обновить списки». Пакеты сохраняются до выключения."
+            if packages.live_admin() else "Пакеты Debian общие для Atom и KDE. Перед изменениями можно проверить план.")
         self.hint = label(hint, "hint")
         self.hint.setWordWrap(True)
         root.addWidget(self.hint)

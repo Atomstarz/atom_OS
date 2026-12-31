@@ -1,0 +1,17 @@
+[Unit]
+Description=Atom Live temporary administrator password
+ConditionPathExists=/etc/atom-live
+ConditionKernelCommandLine=atom.admin=1
+After=systemd-user-sessions.service plymouth-quit-wait.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/atom-live-admin
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TimeoutStartSec=180

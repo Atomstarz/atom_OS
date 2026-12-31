@@ -1,5 +1,6 @@
 """Debian catalog and reviewed, single-target changes. No graphical root process."""
 from dataclasses import dataclass
+import grp
 import hashlib
 import json
 import os
@@ -124,9 +125,25 @@ def catalog():
     return [rows[k] for k in sorted(rows)], " ".join(warnings)
 
 
+def live_admin():
+    # This is only a UI hint. sudo still authenticates and enforces local policy.
+    if not Path("/etc/atom-live").exists():
+        return False
+    try:
+        return grp.getgrnam("sudo").gr_gid in os.getgroups()
+    except KeyError:
+        return False
+
+
+def live_hint():
+    if live_admin():
+        return "Live + sudo · Пароль и пакеты действуют до выключения. Запись на SSD сохранится."
+    return "Live · Без sudo. Для временного доступа выбери Live + sudo при загрузке."
+
+
 def available():
-    if Path("/etc/atom-live").exists():
-        return "Live-сеанс · доступен только просмотр установленных пакетов."
+    if Path("/etc/atom-live").exists() and not live_admin():
+        return "Live · Только просмотр. Для установки выбери Live + sudo при загрузке."
     if not os.access(SUDO, os.X_OK) or not os.access(FOOT, os.X_OK):
         return "Для изменения пакетов нужны sudo и терминал foot."
     if not os.getenv("WAYLAND_DISPLAY"):

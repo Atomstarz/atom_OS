@@ -13,16 +13,26 @@ apt-get install -y --no-install-recommends \
     network-manager wpasupplicant iproute2 bluez brightnessctl ca-certificates polkitd mate-polkit \
     pipewire-audio wireplumber pavucontrol alsa-utils xdg-user-dirs \
     xdg-desktop-portal-gtk xdg-desktop-portal-wlr libgl1-mesa-dri mesa-vulkan-drivers \
-    firefox-esr mousepad nano git unzip fonts-noto-core adwaita-icon-theme \
+    firefox-esr mousepad nano git unzip sudo bash-completion fonts-noto-core adwaita-icon-theme \
     /input/atom-desktop_*.deb
 printf 'ru_RU.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n' >/etc/locale.gen
 locale-gen
 echo 'LANG=ru_RU.UTF-8' >/etc/default/locale
 echo 'LANG=ru_RU.UTF-8' >/etc/locale.conf
 useradd -m -s /bin/bash -G audio,video,render,netdev atom
+passwd -l root
+passwd -l atom
+if id -nG atom | grep -qw sudo; then exit 1; fi
+visudo -c
 touch /etc/atom-live
+install -Dm755 /scripts/atom-live-admin /usr/lib/atom-live-admin
+install -Dm644 /scripts/atom-live-admin.service /etc/systemd/system/atom-live-admin.service
 mkdir -p /etc/systemd/system/getty@tty1.service.d
 cat >/etc/systemd/system/getty@tty1.service.d/atom.conf <<'UNIT'
+[Unit]
+Wants=atom-live-admin.service
+After=atom-live-admin.service
+
 [Service]
 ExecStart=
 ExecStart=-/sbin/agetty --autologin atom --noclear %I linux
@@ -73,10 +83,18 @@ version=$(dpkg-query -W -f='${Version}' atom-desktop)
     echo 'Unexpected Atom package version' >&2; exit 1
 }
 cat >/iso/boot/grub/grub.cfg <<GRUB
-set timeout=3
+if serial --unit=0 --speed=115200; then
+    terminal_output --append serial
+fi
+echo 'Atom boot menu'
+set timeout=6
 set default=0
 menuentry 'Atom Desktop $version   /   Debian 13 Live' {
     linux /live/vmlinuz boot=live components console=ttyS0,115200 console=tty0
+    initrd /live/initrd.img
+}
+menuentry 'Atom Desktop $version   /   Live + sudo (temporary password)' --hotkey=s {
+    linux /live/vmlinuz boot=live components nopersistence atom.admin=1 console=ttyS0,115200 console=tty0
     initrd /live/initrd.img
 }
 menuentry 'Atom Desktop $version   /   Software rendering' {

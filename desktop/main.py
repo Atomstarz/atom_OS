@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QComboBox, QCheckBox, Q
                              QScrollArea, QSlider, QStackedWidget,
                              QVBoxLayout, QWidget)
 import atom_profile as prefs
+import packages
 import shortcuts
 import themes
 import theme_ui
@@ -258,7 +259,7 @@ class Center(QWidget):
                 None,
             ))
             if Path("/etc/atom-live").exists():
-                box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
+                box.addWidget(text(packages.live_hint(), "hint", True))
         from scene import Playground
         self.demo = Playground(self.cfg)
         self.demo.setMinimumHeight(215)
@@ -348,7 +349,7 @@ class Center(QWidget):
     def desktops(self, box):
         box.addWidget(text("Настрой Atom под себя" if self.first else "Рабочие столы", "h1"))
         if Path("/etc/atom-live").exists():
-            box.addWidget(text("Live · Изменения и файлы исчезнут при выключении.", "hint", True))
+            box.addWidget(text(packages.live_hint(), "hint", True))
         box.addWidget(text("Всё можно изменить позже. Настройки относятся только к твоему профилю Atom.", "dim", True))
         self.theme_picker_setup = self.theme_picker(box) if self.first else None
         frame, content = card()

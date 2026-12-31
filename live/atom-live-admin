@@ -1,0 +1,21 @@
+#!/bin/sh
+# Only in the Live image. PAM owns both password prompts on the local console.
+set -eu
+export LC_ALL=C
+test -f /etc/atom-live
+grep -Eq '(^| )atom\.admin=1( |$)' /proc/cmdline
+
+printf '<5>atom-live: password setup starting\n' >/dev/kmsg
+printf '\033[2J\033[H\n  ATOM   /   LIVE + SUDO\n\n'
+printf '  sudo can change your internal disks. Disk changes are permanent.\n'
+printf '  Choose a new temporary password for this boot only. US keyboard.\n'
+printf '  Type it twice. Input is invisible. Ctrl+D skips sudo. Timeout 3 min.\n\n'
+
+if /usr/bin/passwd atom && /usr/bin/passwd -S atom | grep -q '^atom P ' &&
+        /usr/bin/gpasswd -a atom sudo; then
+    printf '<5>atom-live: sudo enabled\n' >/dev/kmsg
+else
+    /usr/bin/passwd -l atom
+    printf '\n  Starting standard Live without sudo.\n'
+    sleep 2
+fi

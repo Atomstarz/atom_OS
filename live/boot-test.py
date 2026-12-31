@@ -1,4 +1,5 @@
 """Boot the unmodified ISO under software emulation, without a writable disk."""
+import secrets
 import shutil
 from pathlib import Path
 import socket
@@ -8,12 +9,33 @@ import tempfile
 import time
 
 
-def check(iso, efi):
+def wait_serial(log, marker, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if log.exists() and marker in log.read_bytes():
+            return
+        time.sleep(.2)
+    raise RuntimeError(f"No {marker!r} in {log}")
+
+
+def type_line(command, text):
+    keys = {" ": "spc", "/": "slash", "-": "minus", "S": "shift-s",
+            "'": "apostrophe", ">": "shift-dot", "&": "shift-7"}
+    for char in text:
+        command("sendkey " + keys.get(char, char) + " 50")
+        time.sleep(.14)
+    command("sendkey ret")
+
+
+def check(iso, efi, admin=False):
     with tempfile.TemporaryDirectory() as tmp:
         sock = Path(tmp)/"monitor.sock"
         name = "uefi" if efi else "bios"
+        if admin:
+            name += "-admin"
         shots = Path("screens")
         shots.mkdir(exist_ok=True)
+        log = shots / (name + ".log")
         args = ["qemu-system-x86_64", "-m", "2304", "-smp", "2", "-accel", "tcg",
                 "-cpu", "max", "-display", "none", "-vga", "virtio", "-nic", "none",
                 "-no-reboot", "-boot", "d", "-cdrom", str(iso),
@@ -46,6 +68,17 @@ def check(iso, efi):
                         return reply
 
                     command()
+                    if admin:
+                        wait_serial(log, b"Atom boot menu", 35)
+                        time.sleep(1)
+                        command("sendkey s")
+                        wait_serial(log, b"atom-live: password setup starting", 200)
+                        # Random VM-only password. No screenshots of the prompt.
+                        password = secrets.token_hex(9)
+                        for _ in range(2):
+                            time.sleep(3)
+                            type_line(command, password)
+                        wait_serial(log, b"atom-live: sudo enabled", 35)
                     for phase, marker in (("settings", "151e22"), ("launcher", "0f181c"),
                                           ("files", "141e22")):
                         end = time.monotonic() + (240 if phase == "settings" else 45)
@@ -63,7 +96,20 @@ def check(iso, efi):
                                 break
                         else:
                             raise RuntimeError(f"No {phase} in {name}")
+                        if phase == "settings" and admin:
+                            command("sendkey alt-ret")
+                            time.sleep(8)
+                            type_line(command, "sudo -kn true && exit")
+                            time.sleep(2)
+                            type_line(command, "sudo -k sh -c 'echo atomsudoverified >/dev/ttyS0'")
+                            time.sleep(4)
+                            type_line(command, password)
+                            wait_serial(log, b"atomsudoverified", 20)
+                            print(name, "sudo verified in foot", flush=True)
+                            return
                         if phase == "settings":
+                            if b"atom-live: password setup" in log.read_bytes():
+                                raise RuntimeError("Unexpected password prompt in standard Live")
                             command("sendkey alt-spc")
                         elif phase == "launcher":
                             command("sendkey esc")
@@ -155,3 +201,5 @@ def check(iso, efi):
 
 if __name__ == "__main__":
     check(Path(sys.argv[1]), "--efi" in sys.argv)
+    if "--efi" not in sys.argv:
+        check(Path(sys.argv[1]), False, admin=True)

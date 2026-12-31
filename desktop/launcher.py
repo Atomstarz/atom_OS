@@ -460,7 +460,7 @@ class ExitDialog(QWidget):
             choice.addItem("Выключить компьютер", "poweroff")
             choice.currentIndexChanged.connect(lambda i: self.select(choice.itemData(i)))
             box.addWidget(choice)
-        self.note = QLabel("Все изменения на Live-диске исчезнут. Скопируй важное на постоянный носитель."
+        self.note = QLabel("Файлы сеанса Live исчезнут. Записи на другие диски сохранятся."
                            if live else "Все программы этого сеанса закроются. Сохрани изменения перед выходом.")
         self.note.setTextFormat(Qt.PlainText)
         self.note.setWordWrap(True)
