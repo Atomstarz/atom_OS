@@ -19,6 +19,7 @@ install -m 755 target/release/atom-session "$base/atom-session"
 install -m 755 desktop/atom-ui desktop/atom-services "$base/desktop/"
 install -m 644 desktop/*.py desktop/*.qss desktop/*.svg desktop/*.conf "$base/desktop/"
 install -Dm644 packaging/atom.desktop "$out/usr/share/wayland-sessions/atom.desktop"
+install -Dm644 packaging/atom-desktop.bash "$out/usr/share/bash-completion/completions/atom-desktop"
 install -Dm644 packaging/atom-settings.desktop "$out/usr/share/applications/atom-settings.desktop"
 install -Dm644 desktop/atom.svg "$out/usr/share/icons/hicolor/scalable/apps/atom-desktop.svg"
 install -Dm644 README.md "$out/usr/share/doc/atom-desktop/README.md"
@@ -27,6 +28,7 @@ cat > "$out/usr/bin/atom-desktop" <<'LAUNCH'
 set -eu
 export ATOM_ROOT=/usr/lib/atom-desktop
 case "${1:-settings}" in
+  terminal) shift; exec /usr/bin/python3 "$ATOM_ROOT/desktop/terminal.py" "$@" ;;
   disk) shift; exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/disk.py" "$@" ;;
   update) exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/start.py" update ;;
   start) exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/start.py" package ;;
@@ -40,7 +42,7 @@ case "${1:-settings}" in
     if [ "$#" -gt 0 ]; then exec /usr/bin/python3 "$ATOM_ROOT/desktop/profile_cli.py" "$@"; fi
     exec "$ATOM_ROOT/desktop/atom-ui" profiles ;;
   settings|setup|controls|apps|files|launcher|monitor|windows|logout) exec "$ATOM_ROOT/desktop/atom-ui" "${1:-settings}" ;;
-  *) echo 'atom-desktop [start|update|disk|session|safe|settings|setup|profiles|controls|apps|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
+  *) echo 'atom-desktop [start|update|disk|session|safe|settings|setup|profiles|controls|apps|terminal|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
 esac
 LAUNCH
 chmod 755 "$out/usr/bin/atom-desktop"
@@ -53,7 +55,7 @@ Priority: optional
 Maintainer: Atom Desktop <atom-desktop@users.noreply.github.com>
 Depends: apt, libc6 (>= 2.36), libgcc-s1, sway, swaybg, foot, dbus-daemon, dbus-bin, dbus-user-session, python3, python3-pyqt5, python3-pyqt5.qtsvg, python3-gi, gir1.2-glib-2.0, libglib2.0-bin, qtwayland5, qttranslations5-l10n, fonts-dejavu-core, xdg-utils, mako-notifier, swaylock, xwayland, libnotify-bin
 Recommends: gh, ca-certificates, pavucontrol, wireplumber, network-manager, brightnessctl, bluez, mate-polkit, adwaita-icon-theme, xdg-desktop-portal-gtk, xdg-desktop-portal-wlr
-Suggests: blueman
+Suggests: blueman, bash-completion
 Description: Atom desktop session for Debian 13
  Independent Wayland session and nested desktop with a launcher, file manager,
  package manager, system monitor, keyboard settings and profile recovery.

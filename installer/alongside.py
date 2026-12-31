@@ -21,7 +21,7 @@ HOOK = Path("/etc/grub.d/42_atom_os")
 CONFIG = Path("/boot/grub/grub.cfg")
 PACKAGES = """
 linux-image-amd64 initramfs-tools systemd-sysv systemd-timesyncd udev kmod
-libpam-systemd dbus-user-session dbus-daemon login sudo locales console-setup
+libpam-systemd dbus-user-session dbus-daemon login sudo bash-completion locales console-setup
 network-manager wpasupplicant iproute2 bluez brightnessctl ca-certificates
 firmware-intel-graphics firmware-iwlwifi firmware-realtek firmware-atheros
 polkitd mate-polkit pipewire-audio wireplumber pavucontrol alsa-utils xdg-user-dirs

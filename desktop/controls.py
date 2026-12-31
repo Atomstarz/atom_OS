@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBut
                              QPlainTextEdit, QLineEdit, QScrollArea)
 
 import control_backend as backend
+import terminal
 
 LABELS = {"sound": "Звук", "mic": "Микрофон", "brightness": "Яркость экрана",
           "wifi": "Wi-Fi", "bluetooth": "Bluetooth", "notifications": "Не беспокоить"}
@@ -165,6 +166,8 @@ class Controls(QWidget):
         box.addLayout(bottom)
 
     def open_tool(self, args):
+        if args[0] == "foot":
+            args = ("foot", *terminal.session_options(), *args[1:])
         if not QProcess.startDetached(args[0], list(args[1:])):
             QMessageBox.warning(self, "Atom", "Не удалось открыть приложение")
 

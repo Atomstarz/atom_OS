@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QButtonGroup, QDialog, QFrame, Q
                              QShortcut, QTableView, QVBoxLayout, QWidget)
 
 import packages
+import terminal
 
 TABS = ("Все пакеты", "Установлены", "Обновления")
 
@@ -347,7 +348,7 @@ class Apps(QWidget):
         self.terminal.errorOccurred.connect(self.process_error)
         self.selection()
         self.message("Продолжи в терминале. Дождись завершения операции.")
-        self.terminal.start(packages.FOOT, packages.terminal_args(plan))
+        self.terminal.start(packages.FOOT, [*terminal.session_options(), *packages.terminal_args(plan)])
 
     def process_error(self, error):
         if error == QProcess.FailedToStart:

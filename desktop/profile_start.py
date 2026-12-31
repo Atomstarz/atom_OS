@@ -8,6 +8,7 @@ import time
 import atom_profile as prefs
 from presets import BUILTIN_APPS
 import sway_ipc
+import terminal
 
 HERE = Path(__file__).resolve().parent
 BUILTIN_IDS = {"terminal": "foot", "files": "atom-files", "monitor": "atom-monitor"}
@@ -44,7 +45,8 @@ def launch(row):
     stdio = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                  stderr=subprocess.DEVNULL, start_new_session=True)
     if key in BUILTIN_IDS:
-        cmd = ["/usr/bin/foot"] if key == "terminal" else [str(HERE/"atom-ui"), key]
+        cmd = (["/usr/bin/foot", *terminal.session_options()] if key == "terminal" else
+               [str(HERE/"atom-ui"), key])
         if background:
             cmd = ["/usr/bin/nice", "-n", "10", *cmd]
         subprocess.Popen(cmd, **stdio)

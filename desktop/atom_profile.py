@@ -9,6 +9,7 @@ import tempfile
 
 import sway_ipc
 import themes
+import terminal
 
 MODES = ("Свободный", "Тайлинг", "Гибридный")
 ACCENTS = ("#9ad9bc", "#90c4df", "#c3b4e8", "#e7be8b", "#e79899", "#ccd9dc")
@@ -260,6 +261,8 @@ def config(cfg, directory):
     title, text, edge, inactive = ((theme.base, theme.text, theme.edge, theme.rail)
                                     if theme else ("#1c2a2e", "#e2ebea", "#28363b", "#141b1e"))
     login = os.getenv("ATOM_KIND") == "login"
+    # Only fixed flags and RGB values from the validated palette reach Sway.
+    foot = " ".join(["exec foot", *terminal.options(cfg)])
     lines = [
         "# Atom • generated for this session",
         "xwayland enable" if login else "xwayland disable", "font pango:Sans 10",
@@ -274,7 +277,7 @@ def config(cfg, directory):
         f"output * bg {directory}/scene{themes.scene(cfg)}.png fill",
         "bindsym --no-repeat Mod1+Shift+Escape exec atom-ui logout",
         "bindsym --no-repeat Mod1+space exec atom-ui launcher",
-        "bindsym Mod1+Return exec foot",
+        "bindsym Mod1+Return " + foot,
     ]
     if cfg["fixed"]:
         lines.extend([
@@ -308,6 +311,8 @@ def config(cfg, directory):
         if not Path("/etc/atom-live").exists():
             lines.append("bindsym --no-repeat --to-code Mod4+l exec swaylock -c 10191d")
     for action, (_, _, command) in BINDINGS.items():
+        if action == "terminal":
+            command = foot
         binding = cfg["keys"][action]
         if cfg["letters"] and binding != "Off":
             mod, letter = split_shortcut(binding)

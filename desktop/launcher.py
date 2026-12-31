@@ -12,12 +12,13 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBut
                              QStyledItemDelegate, QStyleOptionViewItem)
 import atom_profile as prefs
 import sway_ipc
+import terminal
 import window_actions
 from identity import Mark, icon as glyph
 
 HERE = Path(__file__).resolve().parent
 BUILTINS = (
-    ("Терминал", "terminal shell foot консоль", "terminal", ("foot",)),
+    ("Терминал", "terminal shell foot bash sudo консоль", "terminal", ("foot",)),
     ("Файлы", "files папки", "folder", ("atom-ui", "files")),
     ("Настройки", "settings клавиши оформление", "settings", ("atom-ui", "settings")),
     ("Профили", "profiles режимы автозапуск импорт экспорт",
@@ -418,6 +419,8 @@ class Launcher(QWidget):
             if isinstance(target, int):
                 window_actions.perform("focus", number=target)
             elif isinstance(target, tuple):
+                if target[0] == "foot":
+                    target = ("foot", *terminal.session_options(), *target[1:])
                 if not QProcess.startDetached(target[0], list(target[1:])):
                     raise OSError("Не удалось запустить приложение")
             else:

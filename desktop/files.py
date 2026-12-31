@@ -6,6 +6,7 @@ import tempfile
 import time
 
 import places
+import terminal
 from identity import Mark, Tool
 from file_navigation import EntryDelegate, Location, PlaceDelegate
 
@@ -931,7 +932,8 @@ class Files(QWidget):
             self.run(lambda: trash(paths))
 
     def terminal(self):
-        if not QProcess.startDetached("foot", ["--working-directory="+str(self.current)]):
+        args = [*terminal.session_options(), "--working-directory=" + str(self.current)]
+        if not QProcess.startDetached("foot", args):
             self.note.setText("Не найден терминал foot")
 
     def run(self, fn, copying=False):

@@ -38,6 +38,8 @@ prefs.save(dict(prefs.defaults(), startup=[dict(app="terminal", background=True)
 PYTHON
 fi
 if [ "${ATOM_INSTALLED:-}" = 1 ]; then
+    atom-desktop terminal --info | grep -q 'Alt+Enter'
+    test -r /usr/share/bash-completion/completions/atom-desktop
     # Exercise offline fallback, never attempt to install packages during a smoke test.
     unset GH_TOKEN GITHUB_TOKEN
     export GH_CONFIG_DIR="$XDG_RUNTIME_DIR/gh-empty"

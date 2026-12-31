@@ -16,6 +16,7 @@ import atom_profile as prefs
 import packages
 import shortcuts
 import themes
+import terminal
 import theme_ui
 from identity import Mark
 
@@ -286,7 +287,7 @@ class Center(QWidget):
         box.addWidget(frame)
 
     def start_tool(self, name):
-        exe, args = ("foot", []) if name == "foot" else (str(HERE/"atom-ui"), [name])
+        exe, args = ("foot", terminal.session_options()) if name == "foot" else (str(HERE/"atom-ui"), [name])
         if not QProcess.startDetached(exe, args):
             self.message.setText("Ошибка запуска · " + name)
 
@@ -297,7 +298,7 @@ class Center(QWidget):
         picker.changed.connect(lambda key: self.change("theme", key))
         inside.addWidget(picker)
         inside.addWidget(text("Для палитр Вады выбери «День» или «Ночь». Сначала цвет меняется только здесь. "
-                              "После применения изменятся окна Atom, панель, рамки и обои. "
+                              "Изменятся окна Atom, панель, рамки, обои и новые терминалы без личного foot.ini. "
                               "Классика вернёт твои обои и акцент.", "dim", True))
         box.addWidget(frame)
         return picker
@@ -468,6 +469,13 @@ class Center(QWidget):
                              ("Архитектура", platform.machine()),
                              ("Запуск", {"login": "Рабочий стол Atom", "nested": "Вложенный сеанс"}.get(os.getenv("ATOM_KIND"), "Обычное приложение"))):
             content.addLayout(line(text(title), None, text(value, "value", True)))
+        box.addWidget(frame)
+        frame, content = card()
+        content.addLayout(line(text("Терминал", "label"), None,
+                               button("Открыть", lambda: self.start_tool("foot"))))
+        info = text(terminal.help_text(), "dim", True)
+        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        content.addWidget(info)
         box.addWidget(frame)
         frame, content = card()
         self.power = QComboBox()
