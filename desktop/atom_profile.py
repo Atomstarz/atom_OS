@@ -380,7 +380,7 @@ def locked():
 
 
 def merge(base, local, latest):
-    """Three-way merge, treating each individual shortcut as a field."""
+    """Keep independent edits to shortcuts and grouped options from different windows."""
     def take(old, ours, theirs):
         if ours == old:
             return theirs
@@ -388,8 +388,9 @@ def merge(base, local, latest):
             raise ValueError("Этот параметр изменён в двух окнах")
         return ours
 
-    result = {k: take(base[k], local[k], latest[k]) for k in base if k not in ("keys", "names", "panel")}
-    for field in ("keys", "names", "panel"):
+    grouped = ("keys", "names", "panel", "terminal")
+    result = {k: take(base[k], local[k], latest[k]) for k in base if k not in grouped}
+    for field in grouped:
         result[field] = {
             k: take(base[field][k], local[field][k], latest[field][k]) for k in base[field]
         }

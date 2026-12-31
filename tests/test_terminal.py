@@ -65,6 +65,16 @@ class Terminal(unittest.TestCase):
         self.assertIn("500 строк", presets.detail(preset, prefs.defaults()))
         self.assertEqual(presets.templates()["gaming"].overlay(converted)["terminal"], converted["terminal"])
 
+    def test_independent_edits_in_two_windows(self):
+        base, local, other = (prefs.defaults() for _ in range(3))
+        local["terminal"]["size"] = 16
+        other["terminal"]["lines"] = 1000
+        self.assertEqual(prefs.merge(base, local, other)["terminal"],
+                         dict(size=16, lines=1000, palette=True))
+        other["terminal"]["size"] = 12
+        with self.assertRaises(ValueError):
+            prefs.merge(base, local, other)
+
     def test_reject_invalid_or_injected_settings(self):
         for field, value in (("size", "10; exec bad"), ("size", 500), ("lines", True),
                              ("palette", 1), ("lines", -20), ("command", "whoami")):
