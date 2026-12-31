@@ -28,6 +28,7 @@ cat > "$out/usr/bin/atom-desktop" <<'LAUNCH'
 set -eu
 export ATOM_ROOT=/usr/lib/atom-desktop
 case "${1:-settings}" in
+  live) shift; exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/live_iso.py" "$@" ;;
   terminal) shift; exec /usr/bin/python3 "$ATOM_ROOT/desktop/terminal.py" "$@" ;;
   disk) shift; exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/disk.py" "$@" ;;
   update) exec /usr/bin/python3 -I "$ATOM_ROOT/desktop/start.py" update ;;
@@ -42,7 +43,7 @@ case "${1:-settings}" in
     if [ "$#" -gt 0 ]; then exec /usr/bin/python3 "$ATOM_ROOT/desktop/profile_cli.py" "$@"; fi
     exec "$ATOM_ROOT/desktop/atom-ui" profiles ;;
   settings|setup|controls|apps|files|launcher|monitor|windows|logout) exec "$ATOM_ROOT/desktop/atom-ui" "${1:-settings}" ;;
-  *) echo 'atom-desktop [start|update|disk|session|safe|settings|setup|profiles|controls|apps|terminal|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
+  *) echo 'atom-desktop [start|update|disk|session|safe|settings|setup|profiles|controls|apps|terminal|live|files|launcher|monitor|windows|doctor|bench|restore]' >&2; exit 2 ;;
 esac
 LAUNCH
 chmod 755 "$out/usr/bin/atom-desktop"

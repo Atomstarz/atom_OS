@@ -3,6 +3,7 @@ set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 export ATOM_ROOT="$root"
 case "${1:-settings}" in
+  live) shift; exec /usr/bin/python3 -I "$root/desktop/live_iso.py" "$@" ;;
   terminal) shift; exec /usr/bin/python3 "$root/desktop/terminal.py" "$@" ;;
   disk) shift; exec /usr/bin/python3 -I "$root/desktop/disk.py" "$@" ;;
   alongside) shift; exec /usr/bin/python3 -I "$root/installer/launch.py" "$@" ;;
@@ -28,5 +29,5 @@ case "${1:-settings}" in
     cd "$root"
     QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m unittest discover -s tests -v
     cargo test --offline --locked ;;
-  *) echo "Использование: ./atom [start|install|alongside|disk|safe|settings|setup|profiles|controls|apps|terminal|files|launcher|monitor|session|package|doctor|bench|restore|test]" >&2; exit 2 ;;
+  *) echo "Использование: ./atom [start|install|alongside|disk|safe|settings|setup|profiles|controls|apps|terminal|live|files|launcher|monitor|session|package|doctor|bench|restore|test]" >&2; exit 2 ;;
 esac

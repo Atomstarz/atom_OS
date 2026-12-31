@@ -39,6 +39,7 @@ PYTHON
 fi
 if [ "${ATOM_INSTALLED:-}" = 1 ]; then
     atom-desktop terminal --info | grep -q 'Alt+Enter'
+    atom-desktop live --help | grep -q -- '--ventoy'
     test -r /usr/share/bash-completion/completions/atom-desktop
     # Exercise offline fallback, never attempt to install packages during a smoke test.
     unset GH_TOKEN GITHUB_TOKEN

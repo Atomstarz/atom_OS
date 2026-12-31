@@ -3,9 +3,10 @@ _atom_desktop() {
     local words
     COMPREPLY=()
     case "$COMP_CWORD" in
-        1) words='start update safe session settings setup terminal files launcher windows controls apps profiles monitor doctor bench disk restore' ;;
+        1) words='start update safe session settings setup terminal live files launcher windows controls apps profiles monitor doctor bench disk restore' ;;
         2) case "${COMP_WORDS[1]}" in
                terminal) words='--info --help' ;;
+               live) words="--check --ventoy --directory --help" ;;
                profiles) words='list show save apply export --help' ;;
                bench) words='--json' ;;
                disk) words='--details --help' ;;
