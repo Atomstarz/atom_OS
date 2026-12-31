@@ -227,7 +227,10 @@ class FileOperations(Work):
         self.filtered(view, {"тест.txt"})
         history = list(page.stack)
         for target in (page.view, page.query, view.path):
-            target.setFocus()
+            if target is view.path:
+                QTest.keyClick(page.view, Qt.Key_L, Qt.ControlModifier)
+            else:
+                target.setFocus()
             self.assertTrue(target.hasFocus())
             with patch.object(page, "reload", wraps=page.reload) as read:
                 QTest.keyClick(target, Qt.Key_R, Qt.ControlModifier)

@@ -10,7 +10,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 from gi.repository import Gio, GLib
 from PyQt5.QtCore import QCoreApplication, QEvent, Qt
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QMenu
 import atom_profile as p
 import places
 from files import Files, child, rename, transfer
@@ -91,9 +91,76 @@ class DesktopTest(unittest.TestCase):
         places.change(favorite, True)
         view.refresh()
         self.assertEqual(view.rail.count(), 6)
-        self.assertEqual(view.rail.item(5).text(), "★  плавание")
+        self.assertEqual(view.rail.item(5).text(), "плавание")
         view.rail.itemActivated.emit(view.rail.item(5))
         self.assertEqual(view.current, favorite)
+
+    def test_location_click_type_cancel_and_history(self):
+        from PyQt5.QtTest import QTest
+        folder = self.root / "Работа & отдых" / "Июль"
+        folder.mkdir(parents=True)
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        view.resize(1050, 480)
+        view.show()
+        view.go(folder)
+        app.processEvents()
+        parent = view.address.parts[1][1]
+        self.assertTrue(parent.isVisible())
+        QTest.mouseClick(parent, Qt.LeftButton)
+        self.assertEqual(view.current, folder.parent)
+        self.assertFalse(view.next_button.isEnabled())
+        view.back_button.click()
+        self.assertTrue(view.next_button.isEnabled())
+        self.assertEqual(view.current, folder)
+        QTest.mouseClick(view.address.parts[2][1], Qt.LeftButton)
+        self.assertEqual(view.path.selectedText(), str(folder))
+        view.path.setText("нет такой папки")
+        QTest.keyClick(view.path, Qt.Key_Return)
+        self.assertIn("недоступна", view.note.text())
+        self.assertTrue(view.path.hasFocus())
+        QTest.keyClick(view.path, Qt.Key_Escape)
+        self.assertTrue(view.page.view.hasFocus())
+        self.assertFalse(view.path.isVisible())
+        self.assertEqual(view.path.text(), str(folder))
+        QTest.keyClick(view.page.view, Qt.Key_L, Qt.ControlModifier)
+        view.path.setText("..")
+        QTest.keyClick(view.path, Qt.Key_Return)
+        self.assertEqual(view.current, folder.parent)
+        self.assertFalse(view.path.isVisible())
+        self.assertTrue(view.page.view.hasFocus())
+        view.close()
+
+    def test_compact_rail_click_and_parent_menu(self):
+        from PyQt5.QtTest import QTest
+        folder = self.root / ("а" * 60) / "Файлы"
+        folder.mkdir(parents=True)
+        places.change(folder, True)
+        view = Files()
+        self.addCleanup(view.deleteLater)
+        view.resize(540, 420)
+        view.show()
+        app.processEvents()
+        self.assertTrue(view.word.isHidden())
+        item = view.rail.item(5)
+        QTest.mouseClick(view.rail.viewport(), Qt.LeftButton,
+                         pos=view.rail.visualItemRect(item).center())
+        self.assertEqual(view.current, folder)
+        self.assertIs(item, view.rail.item(5))
+        self.assertTrue(view.address.more.isVisible())
+        with patch("files.QMenu.exec_", return_value=None):
+            view.address.more.click()
+            menu = view.address.findChildren(QMenu)[0]
+            self.assertEqual(len(menu.actions()), len(folder.parents))
+            menu.actions()[1].trigger()
+        self.assertEqual(view.current, self.root)
+        view.go(Path("/"))
+        self.assertTrue(view.address.more.isHidden())
+        self.assertFalse(view.up_button.isEnabled())
+        view.resize(900, 420)
+        app.processEvents()
+        self.assertTrue(view.word.isVisible())
+        view.close()
 
     def test_reject_unsafe_names(self):
         for name in ("", " ", ".", "..", "a/b", "/absolute", "a\0b"):

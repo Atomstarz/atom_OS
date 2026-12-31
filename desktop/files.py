@@ -6,10 +6,12 @@ import tempfile
 import time
 
 import places
+from identity import Mark, Tool
+from file_navigation import EntryDelegate, Location, PlaceDelegate
 
 from PyQt5.QtCore import QDir, QEvent, QModelIndex, QMimeData, QProcess, QThread, QTimer, QUrl, Qt, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QDrag, QKeySequence
-from PyQt5.QtWidgets import (QApplication, QFileSystemModel, QHBoxLayout, QInputDialog,
+from PyQt5.QtWidgets import (QApplication, QFrame, QFileSystemModel, QHBoxLayout, QInputDialog,
                              QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QShortcut,
                              QHeaderView, QListWidget, QListWidgetItem, QSplitter,
                              QTabWidget, QTreeView, QVBoxLayout, QWidget)
@@ -165,7 +167,7 @@ class FileList(QTreeView):
         width = self.width()
         # The sidebar consumes part of the window. Keep full columns when a
         # single pane still has enough room, while dual panes remain compact.
-        compact = width < 620
+        compact = width < 600
         if self.compact != compact:
             self.compact = compact
             header = self.header()
@@ -174,7 +176,8 @@ class FileList(QTreeView):
                 self.setColumnHidden(col, compact)
             header.setSectionResizeMode(0, QHeaderView.Stretch if compact else QHeaderView.Interactive)
             if not compact:
-                self.setColumnWidth(0, 330)
+                self.setColumnWidth(0, 265)
+                self.setColumnWidth(2, 85)
         self.setColumnHidden(1, width < 300)
 
     def startDrag(self, actions):
@@ -219,10 +222,11 @@ class Browser(QWidget):
         self.model.setFilter(QDir.AllEntries | QDir.NoDotAndDotDot)
         self.view = FileList()
         self.view.setModel(self.model)
+        self.view.setItemDelegate(EntryDelegate(self.view))
+        self.view.setIndentation(0)
         self.view.setUniformRowHeights(True)
         self.view.setRootIsDecorated(False)
         self.view.setItemsExpandable(False)
-        self.view.setColumnWidth(0, 330)
         self.view.setSelectionMode(QTreeView.ExtendedSelection)
         self.view.setSortingEnabled(True)
         self.view.sortByColumn(0, Qt.AscendingOrder)
@@ -377,26 +381,46 @@ class Files(QWidget):
         self.job = None
         self.cut_token = None
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 14, 14, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("rail")
+        layout.addWidget(self.sidebar)
+        nav = QVBoxLayout(self.sidebar)
+        nav.setContentsMargins(8, 12, 8, 8)
+        nav.setSpacing(8)
+        brand = QHBoxLayout()
+        brand.setSpacing(5)
+        brand.addWidget(Mark())
+        self.word = QLabel("atom")
+        self.word.setObjectName("brand")
+        brand.addWidget(self.word)
+        brand.addStretch()
+        nav.addLayout(brand)
+        self.legend = QLabel("   ПАПКИ")
+        self.legend.setObjectName("caption")
+        nav.addWidget(self.legend)
+        self.sidebar_entries = None
         self.rail = QListWidget()
         self.rail.setObjectName("placesRail")
         self.rail.setAccessibleName("Боковая навигация файлов")
-        self.rail.setFixedWidth(144)
+        self.rail.setItemDelegate(PlaceDelegate(self.rail))
+        self.rail.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rail.itemClicked.connect(self.open_sidebar)
         self.rail.setToolTip("Быстрый переход к основным папкам")
         self.rail.itemActivated.connect(self.open_sidebar)
-        layout.addWidget(self.rail)
+        nav.addWidget(self.rail)
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setContentsMargins(12, 10, 12, 10)
         content_layout.setSpacing(8)
         layout.addWidget(content, 1)
         self.toolbar = QWidget()
         top = QHBoxLayout(self.toolbar)
         top.setContentsMargins(0, 0, 0, 0)
-        self.path = QLineEdit()
-        self.path.setAccessibleName("Текущая папка")
-        self.path.returnPressed.connect(self.navigate)
+        top.setSpacing(2)
+        self.address = Location(self.navigate, self.go, lambda: self.page.view.setFocus())
+        self.path = self.address.edit
         find = QShortcut(QKeySequence("Ctrl+F"), self.path, activated=lambda: self.page.find())
         find.setContext(Qt.WidgetShortcut)
         self.splitter = QSplitter(Qt.Horizontal)
@@ -423,26 +447,21 @@ class Files(QWidget):
             ("Скрытые файлы", "Ctrl+H", self.hidden),
             ("Открыть терминал здесь", "F4", self.terminal),
         ]
-        for label, fn, hint in [("←", self.back, "Назад   Alt+←"),
-                                ("→", self.forward, "Вперёд   Alt+→"),
-                                ("↑", lambda: self.go(self.current.parent), "Выше   Alt+↑"),
-                                ("Домой", lambda: self.go(Path.home()), "Домашняя папка")]:
-            top.addWidget(self.button(label, fn, hint))
-        reload_button = self.button("↻", lambda: self.page.reload(), "Обновить папку   Ctrl+R")
-        reload_button.setAccessibleName("Обновить папку")
-        top.addWidget(reload_button)
-        self.places = self.button("★", self.bookmarks, "Избранные папки   Ctrl+B")
-        self.places.setAccessibleName("Избранные папки")
-        top.addWidget(self.places)
-        top.addWidget(self.path, 1)
-        top.addWidget(self.button("+", self.new_tab, "Новая вкладка   Ctrl+T"))
-        self.split = self.button("◫", self.toggle_split,
-                                 "Две панели · F3\nСкрытая панель сохраняет вкладки до закрытия окна.")
-        self.split.setAccessibleName("Две панели")
-        self.split.setObjectName("splitFiles")
+        self.back_button = Tool("back", "Назад   Alt+←", self.back)
+        self.next_button = Tool("forward", "Вперёд   Alt+→", self.forward)
+        self.up_button = Tool("up", "Выше   Alt+↑", lambda: self.go(self.current.parent))
+        self.reload_button = Tool("reload", "Обновить папку   Ctrl+R", lambda: self.page.reload())
+        self.places = Tool("star", "Избранные папки   Ctrl+B", self.bookmarks)
+        self.split = Tool("split", "Две панели   F3\nСкрытая панель сохраняет вкладки до закрытия окна.",
+                          self.toggle_split)
         self.split.setCheckable(True)
-        top.addWidget(self.split)
-        top.addWidget(self.button("Действия", self.menu, "Операции с файлами"))
+        for tool in (self.back_button, self.next_button, self.up_button, self.reload_button):
+            top.addWidget(tool)
+        top.addWidget(self.address, 1)
+        for tool in (self.places, Tool("search", "Найти в папке   Ctrl+F", lambda: self.page.find()),
+                     Tool("add", "Новая вкладка   Ctrl+T", self.new_tab), self.split,
+                     Tool("menu", "Действия с файлами", self.menu)):
+            top.addWidget(tool)
         content_layout.addWidget(self.toolbar)
         content_layout.addWidget(self.splitter, 1)
         bottom = QHBoxLayout()
@@ -467,6 +486,14 @@ class Files(QWidget):
                         ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))]:
             QShortcut(QKeySequence(key), self, activated=lambda callback=fn: None if self.job else callback())
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.width() < 760
+        self.sidebar.setFixedWidth(60 if compact else 178)
+        self.word.setVisible(not compact)
+        self.legend.setVisible(not compact)
+        self.reload_button.setVisible(self.width() >= 560)
+
     @staticmethod
     def button(label, fn, hint):
         b = QPushButton(label)
@@ -482,7 +509,6 @@ class Files(QWidget):
 
     def rebuild_sidebar(self):
         """Keep the quick rail in sync with the same bookmark file as Ctrl+B."""
-        selected = self.current if self.page is not None else None
         static = self.sidebar_places()
         paths = {path for _, path in static}
         try:
@@ -491,48 +517,49 @@ class Files(QWidget):
             favorites = []
             if self.page is not None:
                 self.note.setText(str(err))
-        self.rail.blockSignals(True)
-        self.rail.clear()
-        for title, path in static:
-            item = QListWidgetItem(title)
-            item.setData(Qt.UserRole, os.fspath(path))
-            item.setToolTip(os.fspath(path))
-            self.rail.addItem(item)
+        entries = [(title, path, symbol) for (title, path), symbol in
+                   zip(static, ("home", "downloads", "documents", "pictures"))]
         if favorites:
-            heading = QListWidgetItem("Избранное")
-            heading.setFlags(Qt.NoItemFlags)
-            self.rail.addItem(heading)
-            for path in favorites:
-                item = QListWidgetItem("★  " + (path.name or "/"))
-                item.setData(Qt.UserRole, os.fspath(path))
-                item.setToolTip(os.fspath(path))
+            entries.append(("ИЗБРАННОЕ", None, None))
+            entries.extend((path.name or "/", path, "star") for path in favorites)
+        if self.sidebar_entries != entries:
+            self.sidebar_entries = entries
+            self.rail.clear()
+            for title, path, symbol in entries:
+                item = QListWidgetItem(title)
+                if path is None:
+                    item.setFlags(Qt.NoItemFlags)
+                else:
+                    item.setData(Qt.UserRole, os.fspath(path))
+                    item.setData(Qt.UserRole + 1, symbol)
+                    item.setToolTip(title + "   ·   " + os.fspath(path))
                 self.rail.addItem(item)
-        self.rail.blockSignals(False)
-        if selected is not None:
-            self.sync_sidebar()
+        self.sync_sidebar()
 
     def open_sidebar(self, item):
+        if self.job:
+            return
         raw = item.data(Qt.UserRole)
         if not raw:
             return
         path = Path(raw)
-        if not path.is_dir():
-            self.note.setText("Папка недоступна · " + str(path))
-            return
-        self.go(path)
+        if path != self.current:
+            self.go(path)
+        self.sync_sidebar()
 
     def sync_sidebar(self):
-        current = self.current
-        for i in range(self.rail.count()):
-            item = self.rail.item(i)
-            raw = item.data(Qt.UserRole)
-            item.setSelected(bool(raw) and Path(raw) == current)
+        for i, (_, path, _) in enumerate(self.sidebar_entries):
+            if path == self.current:
+                self.rail.setCurrentRow(i)
+                return
+        self.rail.setCurrentRow(-1)
 
     def make_pane(self):
         pane = QTabWidget()
         pane.closed = []
         pane.setMinimumWidth(166)
         pane.setTabsClosable(True)
+        pane.setTabBarAutoHide(True)
         pane.setMovable(True)
         pane.setElideMode(Qt.ElideMiddle)
         pane.tabCloseRequested.connect(lambda n: self.close_tab(n, pane))
@@ -673,16 +700,19 @@ class Files(QWidget):
     def refresh(self):
         if self.page is None:
             return
-        self.path.setText(str(self.current))
+        self.address.show_path(self.current)
+        self.back_button.setEnabled(bool(self.page.stack))
+        self.next_button.setEnabled(bool(self.page.forward))
+        self.up_button.setEnabled(self.current != self.current.parent)
         self.rebuild_sidebar()
-        self.sync_sidebar()
         self.tabs.setTabText(self.tabs.currentIndex(), (self.current.name or "/").replace("&", "&&"))
         self.tabs.setTabToolTip(self.tabs.currentIndex(), str(self.current))
         both = self.dual()
         self.split.setChecked(both)
         for pane in (self.tabs, self.other):
-            if pane is not None:
-                pane.setObjectName("currentPane" if both and pane is self.tabs else "")
+            name = "currentPane" if both and pane is self.tabs else ""
+            if pane is not None and pane.objectName() != name:
+                pane.setObjectName(name)
                 pane.style().unpolish(pane)
                 pane.style().polish(pane)
                 pane.update()
@@ -690,11 +720,10 @@ class Files(QWidget):
             side = "Левая" if self.splitter.indexOf(self.tabs) == 0 else "Правая"
             self.note.setText(side + " панель   ·   Tab  Сменить     F5  Копировать     F6  Переместить     F3  Скрыть вторую панель")
         else:
-            self.note.setText("Ctrl + F   Найти     Ctrl + R   Обновить     Ctrl + L   Путь     Ctrl + T   Вкладка     F3   Две панели     F4   Терминал")
+            self.note.setText("Ctrl+F  Найти      Ctrl+L  Путь      F3  Две панели      F4  Терминал")
 
     def location(self):
-        self.path.setFocus()
-        self.path.selectAll()
+        self.address.begin()
 
     def navigate(self):
         try:
@@ -721,6 +750,8 @@ class Files(QWidget):
             reverse.append(previous)
             self.page.view.setFocus()
             break
+        self.back_button.setEnabled(bool(self.page.stack))
+        self.next_button.setEnabled(bool(self.page.forward))
 
     def back(self):
         self.travel(self.page.stack, self.page.forward)
@@ -910,6 +941,7 @@ class Files(QWidget):
         self.job.finished.connect(self.finished)
         self.job.status.connect(self.note.setText)
         self.note.setText("Операция выполняется…")
+        self.sidebar.setEnabled(False)
         self.toolbar.setEnabled(False)
         self.splitter.setEnabled(False)
         self.stop.setVisible(copying)
@@ -922,6 +954,7 @@ class Files(QWidget):
             self.note.setText("Отмена копирования…")
 
     def finished(self):
+        self.sidebar.setEnabled(True)
         self.toolbar.setEnabled(True)
         self.splitter.setEnabled(True)
         self.stop.hide()

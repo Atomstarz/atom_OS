@@ -16,6 +16,7 @@ import atom_profile as prefs
 import shortcuts
 import themes
 import theme_ui
+from identity import Mark
 
 HERE = Path(__file__).resolve().parent
 STYLE = (HERE / "style.qss").read_text()
@@ -140,8 +141,7 @@ class Center(QWidget):
         nav = QVBoxLayout(rail)
         nav.setContentsMargins(12, 24, 12, 20)
         nav.setSpacing(6)
-        logo = text("")
-        logo.setPixmap(QIcon(str(HERE / "atom.svg")).pixmap(40, 40))
+        logo = Mark()
         self.word = text("atom", "brand")
         nav.addLayout(line(logo, self.word, None))
         nav.addSpacing(23)

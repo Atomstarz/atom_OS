@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBut
 import atom_profile as prefs
 import sway_ipc
 import window_actions
+from identity import Mark
 
 HERE = Path(__file__).resolve().parent
 BUILTINS = (
@@ -196,6 +197,7 @@ class Launcher(QWidget):
         layout.setContentsMargins(20, 17, 20, 16)
         layout.setSpacing(12)
         top = QHBoxLayout()
+        top.addWidget(Mark())
         logo = QLabel("atom")
         logo.setObjectName("brand")
         top.addWidget(logo)
