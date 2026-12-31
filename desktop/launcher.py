@@ -8,31 +8,32 @@ import subprocess
 from PyQt5.QtCore import Qt, QEvent, QProcess, QSize, QThread, QTimer, QMimeData, pyqtSignal
 from PyQt5.QtGui import QIcon, QKeySequence, QDrag
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-                             QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut, QGridLayout, QSizePolicy)
+                             QComboBox, QLineEdit, QListWidget, QListWidgetItem, QShortcut, QGridLayout, QSizePolicy,
+                             QStyledItemDelegate, QStyleOptionViewItem)
 import atom_profile as prefs
 import sway_ipc
 import window_actions
-from identity import Mark
+from identity import Mark, icon as glyph
 
 HERE = Path(__file__).resolve().parent
 BUILTINS = (
-    ("Терминал", "terminal shell foot консоль", "utilities-terminal", ("foot",)),
-    ("Файлы", "files папки", "system-file-manager", ("atom-ui", "files")),
-    ("Настройки", "settings клавиши оформление", "preferences-system", ("atom-ui", "settings")),
+    ("Терминал", "terminal shell foot консоль", "terminal", ("foot",)),
+    ("Файлы", "files папки", "folder", ("atom-ui", "files")),
+    ("Настройки", "settings клавиши оформление", "settings", ("atom-ui", "settings")),
     ("Профили", "profiles режимы автозапуск импорт экспорт",
-     "preferences-desktop", ("atom-ui", "profiles")),
+     "profiles", ("atom-ui", "profiles")),
     ("Менеджер приложений", "apps packages apt программы магазин пакеты установить удалить обновления",
-     "system-software-install", ("atom-ui", "apps")),
-    ("Монитор системы", "monitor процессы память cpu", "utilities-system-monitor", ("atom-ui", "monitor")),
-    ("Рабочие столы и управление", "setup настроить управление", "preferences-desktop", ("atom-ui", "setup")),
-    ("Окна", "windows переключить столы", "preferences-system-windows", ("atom-ui", "windows")),
-    ("Звук", "audio volume микрофон", "audio-volume-high", ("pavucontrol",)),
-    ("Сеть и Wi-Fi", "network интернет", "network-wireless", ("foot", "nmtui")),
+     "packages", ("atom-ui", "apps")),
+    ("Монитор системы", "monitor процессы память cpu", "monitor", ("atom-ui", "monitor")),
+    ("Рабочие столы и управление", "setup настроить управление", "desks", ("atom-ui", "setup")),
+    ("Окна", "windows переключить столы", "window", ("atom-ui", "windows")),
+    ("Звук", "audio volume микрофон", "sound", ("pavucontrol",)),
+    ("Сеть и Wi-Fi", "network интернет", "network", ("foot", "nmtui")),
     ("Центр управления", "controls громкость звук микрофон яркость wi-fi сеть bluetooth уведомления",
-     "preferences-system", ("atom-ui", "controls")),
-    ("Последнее уведомление", "mako история", "dialog-information", ("makoctl", "restore")),
-    ("Заблокировать экран", "lock", "system-lock-screen", ("swaylock", "-c", "10191d")),
-    ("Выход из Atom", "logout", "system-log-out", ("atom-ui", "logout")),
+     "controls", ("atom-ui", "controls")),
+    ("Последнее уведомление", "mako история", "notice", ("makoctl", "restore")),
+    ("Заблокировать экран", "lock", "lock", ("swaylock", "-c", "10191d")),
+    ("Выход из Atom", "logout", "exit", ("atom-ui", "logout")),
 )
 
 
@@ -84,7 +85,7 @@ def profile_results():
     names.update((key, preset.name) for key, preset in saved.items())
     aliases = {"gaming": "игры игровой", "developer": "код разработка", "daily": "повседневный"}
     for key, name in names.items():
-        yield ("Профиль  ·  " + name, "профили profiles " + aliases.get(key, ""), "preferences-desktop",
+        yield ("Профиль  ·  " + name, "профили profiles " + aliases.get(key, ""), "profiles",
                ProfileTarget(str(HERE/"atom-ui"), "profiles", key))
 
 
@@ -124,6 +125,17 @@ def matches(entries, query, index=None):
         index = search_index(entries)
     tokens = query.casefold().split()
     return [item for item, text in zip(entries, index) if all(token in text for token in tokens)]
+
+
+class ResultDelegate(QStyledItemDelegate):
+    """Use the current palette even when a profile changes with the menu open."""
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        symbol = index.data(Qt.UserRole + 1)
+        if symbol:
+            color = self.parent().palette().highlightedText().color()
+            option.icon = glyph(symbol, color.name())
+            option.features |= QStyleOptionViewItem.HasDecoration
 
 
 class WindowList(QListWidget):
@@ -221,6 +233,8 @@ class Launcher(QWidget):
         self.search.setPlaceholderText("Найти окно…" if switch else "Найти программу или действие…")
         self.search.installEventFilter(self)
         layout.addWidget(self.search)
+        self.view.setObjectName("launcherResults")
+        self.view.setItemDelegate(ResultDelegate(self.view))
         self.view.setIconSize(QSize(21, 21))
         self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.view.setUniformItemSizes(True)
@@ -349,9 +363,14 @@ class Launcher(QWidget):
             # The normal application list has a single Profiles entry.
             self.results = [row for row in self.results if not isinstance(row[3], ProfileTarget)]
         for title, _, icon, target in self.results:
-            if icon not in self.icons:
-                self.icons[icon] = QIcon.fromTheme(icon, self.default_icon)
-            item = QListWidgetItem(self.icons[icon], title)
+            if self.switch or isinstance(target, tuple):
+                item = QListWidgetItem(title)
+                item.setData(Qt.UserRole + 1, icon)
+            else:
+                # A GIO app can have the same icon name as a built-in action.
+                if icon not in self.icons:
+                    self.icons[icon] = QIcon.fromTheme(icon, self.default_icon)
+                item = QListWidgetItem(self.icons[icon], title)
             if self.switch and icon != "minimized":
                 item.setData(Qt.UserRole, target)
             item.setSizeHint(QSize(0, 39))

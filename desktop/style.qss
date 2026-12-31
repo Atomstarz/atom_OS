@@ -66,6 +66,7 @@ QTableView#packages, QTableView#processes {background:#111c21;border:1px solid #
 QTableView#packages::item, QTableView#processes::item {border:0;padding:0 6px}
 QPushButton#remove:enabled {color:#efb6ac;border-color:#80524f}
 QPushButton#remove:hover:enabled {background:#6f3839;color:#fff4ef}
+QListWidget#launcherResults {selection-color:ACCENT}
 QListWidget#profileList {background:#121d23}
 QFrame#profilePreview {background:#1b282e;border:1px solid #2a383d;border-radius:10px}
 QLabel#mark {color:ACCENT}

@@ -246,6 +246,27 @@ class DesktopTest(unittest.TestCase):
                 {"app_id": "atom-windows", "id": 12}, {"window": 2, "name": "X11", "id": 4}]}]}
         self.assertEqual(list(windows(tree)), [("3   /   X11", "", "window", 4)])
 
+    def test_builtin_glyphs_and_desktop_icon_with_same_name(self):
+        from launcher import BUILTINS
+        from identity import icon
+        rows = list(BUILTINS) + [("DemoGLib", "", "folder", object())]
+        with patch("launcher.programs", return_value=rows):
+            view = Launcher()
+            self.addCleanup(view.deleteLater)
+            symbols = set()
+            for row, (_, _, symbol, _) in enumerate(BUILTINS):
+                self.assertEqual(view.view.item(row).data(Qt.UserRole + 1), symbol)
+                image = icon(symbol, "#9ad9bc").pixmap(21, 21).toImage()
+                self.assertTrue(any(image.pixelColor(x, y).alpha()
+                                    for x in range(image.width()) for y in range(image.height())))
+                symbols.add(symbol)
+            self.assertEqual(len(symbols), len(BUILTINS))
+            external = view.view.item(len(BUILTINS))
+            self.assertIsNone(external.data(Qt.UserRole + 1))
+            self.assertFalse(external.icon().isNull())
+            view.refresh("DemoGLib")
+            self.assertEqual(view.view.item(0).text(), "DemoGLib")
+
     def test_launcher_opens_real_desktop_entry(self):
         marker = self.root/"launched"
         app_path = self.root/"atom-test.desktop"
